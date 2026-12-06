@@ -133,9 +133,11 @@ export class NotificationService {
         courseBlockId: block.id,
         status: { in: [QuizAttemptStatus.SUBMITTED, QuizAttemptStatus.GRADED] },
         score: { not: null },
+        // Students whose enrollment a lecturer already marked COMPLETED still
+        // took the quiz and can read its results, so they are told too.
         enrollment: {
           courseId: course.id,
-          status: EnrollmentStatus.ACTIVE,
+          status: { in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
         },
       },
       select: {

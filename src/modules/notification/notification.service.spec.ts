@@ -206,7 +206,7 @@ describe('NotificationService - notifyResultReleased', () => {
         score: { not: null },
         enrollment: {
           courseId: 'course-1',
-          status: EnrollmentStatus.ACTIVE,
+          status: { in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
         },
       },
       select: { enrollment: { select: { userId: true } } },

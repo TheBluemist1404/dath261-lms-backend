@@ -218,11 +218,12 @@ describe('NotificationService - integration', () => {
       });
     }
 
-    it('should notify only students with a graded attempt (one notif per student)', async () => {
+    it('should notify only students with a graded attempt (one notif per student), including completed ones', async () => {
       const course = await createCourse({ status: CourseStatus.PUBLISHED });
       const block = await setupQuiz(course.id);
       const e1 = await enroll(student1.id, course.id, EnrollmentStatus.ACTIVE);
-      /*const e2 = await enroll(student2.id, course.id, EnrollmentStatus.ACTIVE);*/
+      // student2's enrollment was confirmed COMPLETED before results were released.
+      const eCompleted = await enroll(student2.id, course.id, EnrollmentStatus.COMPLETED);
       const eLeft = await enroll(studentLeft.id, course.id, EnrollmentStatus.LEFT);
 
       // student1: two graded attempts (should collapse to one notification)
@@ -255,7 +256,21 @@ describe('NotificationService - integration', () => {
         },
       });
 
-      // student2: no attempt → no notification
+      await prisma.quizAttempt.create({
+        data: {
+          enrollmentId: eCompleted.id,
+          courseBlockId: block.id,
+          attemptNumber: 1,
+          status: QuizAttemptStatus.SUBMITTED,
+          answers: [],
+          score: 100,
+          startedAt: new Date(),
+          submittedAt: new Date(),
+          gradedAt: new Date(),
+          isLate: false,
+        },
+      });
+
       // studentLeft: graded attempt but LEFT → no notification
       await prisma.quizAttempt.create({
         data: {
@@ -280,12 +295,11 @@ describe('NotificationService - integration', () => {
         ),
       );
 
-      expect(result).toEqual({ created: 1 });
+      expect(result).toEqual({ created: 2 });
       const notifs = await prisma.notification.findMany({
         where: { type: NotificationType.RESULT_RELEASED, targetId: block.id },
       });
-      expect(notifs).toHaveLength(1);
-      expect(notifs[0].userId).toBe(student1.id);
+      expect(notifs.map((n) => n.userId).sort()).toEqual([student1.id, student2.id].sort());
     });
 
     it('should create nothing when there are no graded attempts', async () => {
