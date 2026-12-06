@@ -1321,127 +1321,47 @@ describe('AdminService', () => {
       });
     });
 
-    it('should calculate average normalized quiz score using each quiz block maximum', async () => {
+    it('should average submitted and graded quiz scores, which are stored as 0..100', async () => {
       mockEmptyStats();
 
       mockPrisma.quizAttempt.findMany.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-1',
-          score: decimal(8),
-        },
-        {
-          courseBlockId: 'quiz-2',
-          score: decimal(15),
-        },
-      ]);
-
-      mockPrisma.quizQuestion.groupBy.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-1',
-          _sum: {
-            points: decimal(10),
-          },
-        },
-        {
-          courseBlockId: 'quiz-2',
-          _sum: {
-            points: decimal(20),
-          },
-        },
+        { score: decimal(80) },
+        { score: decimal(75) },
       ]);
 
       const result = await service.getStats();
 
-      // (8 / 10 + 15 / 20) / 2 = 0.775
+      // (0.8 + 0.75) / 2 = 0.775
       expect(result.averageQuizScore).toBeCloseTo(0.775, 10);
 
       expect(mockPrisma.quizAttempt.findMany).toHaveBeenCalledWith({
         where: {
-          status: QuizAttemptStatus.GRADED,
+          status: { in: [QuizAttemptStatus.SUBMITTED, QuizAttemptStatus.GRADED] },
+          score: { not: null },
         },
         select: {
-          courseBlockId: true,
           score: true,
-        },
-      });
-
-      // Distinct quiz block IDs are used for the question aggregation.
-      expect(mockPrisma.quizQuestion.groupBy).toHaveBeenCalledWith({
-        by: ['courseBlockId'],
-        _sum: {
-          points: true,
-        },
-        where: {
-          courseBlockId: {
-            in: ['quiz-1', 'quiz-2'],
-          },
         },
       });
     });
 
-    it('should return null average quiz score when all graded attempts have null scores', async () => {
+    it('should return null average quiz score when no attempt has a score', async () => {
       mockEmptyStats();
 
-      // The query filters out null scores, so no attempts are returned.
       mockPrisma.quizAttempt.findMany.mockResolvedValue([]);
 
       const result = await service.getStats();
 
       expect(result.averageQuizScore).toBeNull();
-      expect(mockPrisma.quizQuestion.groupBy).not.toHaveBeenCalled();
     });
 
-    it('should return null when all graded attempts have invalid scoring data', async () => {
+    it('should skip scores outside 0..100', async () => {
       mockEmptyStats();
 
       mockPrisma.quizAttempt.findMany.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-without-questions',
-          score: decimal(0),
-        },
-      ]);
-
-      mockPrisma.quizQuestion.groupBy.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-without-questions',
-          _sum: {
-            points: decimal(0),
-          },
-        },
-      ]);
-
-      const result = await service.getStats();
-
-      expect(result.averageQuizScore).toBeNull();
-    });
-
-    it('should skip attempts whose scores exceed the current quiz maximum', async () => {
-      mockEmptyStats();
-
-      mockPrisma.quizAttempt.findMany.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-valid',
-          score: decimal(8),
-        },
-        {
-          courseBlockId: 'quiz-edited',
-          score: decimal(5),
-        },
-      ]);
-
-      mockPrisma.quizQuestion.groupBy.mockResolvedValue([
-        {
-          courseBlockId: 'quiz-valid',
-          _sum: {
-            points: decimal(10),
-          },
-        },
-        {
-          courseBlockId: 'quiz-edited',
-          _sum: {
-            points: decimal(3),
-          },
-        },
+        { score: decimal(80) },
+        { score: decimal(150) },
+        { score: decimal(-5) },
       ]);
 
       const result = await service.getStats();
