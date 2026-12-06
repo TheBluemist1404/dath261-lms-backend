@@ -487,12 +487,14 @@ export class AdminService {
         },
       }),
 
+      // Quizzes are auto-graded on submit and stored as SUBMITTED with a score,
+      // so both statuses count once a score exists.
       this.prisma.quizAttempt.findMany({
         where: {
-          status: QuizAttemptStatus.GRADED,
+          status: { in: [QuizAttemptStatus.SUBMITTED, QuizAttemptStatus.GRADED] },
+          score: { not: null },
         },
         select: {
-          courseBlockId: true,
           score: true,
         },
       }),
@@ -560,53 +562,19 @@ export class AdminService {
     const completionRate =
       completionDenominator === 0 ? 0 : completedEnrollments / completionDenominator;
 
-    let averageQuizScore: number | null = null;
+    // Attempt scores are stored normalized to 0..100 (see QuizGradingService).
+    const scoreRatios = gradedAttempts.flatMap((attempt): number[] => {
+      const score = attempt.score?.toNumber();
+      if (score === undefined || !Number.isFinite(score) || score < 0 || score > 100) {
+        return [];
+      }
+      return [score / 100];
+    });
 
-    if (gradedAttempts.length > 0) {
-      const courseBlockIds = [...new Set(gradedAttempts.map((attempt) => attempt.courseBlockId))];
-
-      const questionPointGroups = await this.prisma.quizQuestion.groupBy({
-        by: ['courseBlockId'],
-        _sum: {
-          points: true,
-        },
-        where: {
-          courseBlockId: {
-            in: courseBlockIds,
-          },
-        },
-      });
-
-      const maxScoreByBlock = new Map(
-        questionPointGroups.map((group) => [
-          group.courseBlockId,
-          group._sum.points?.toNumber() ?? 0,
-        ]),
-      );
-
-      const scoreRatios = gradedAttempts.flatMap((attempt): number[] => {
-        const score = attempt.score?.toNumber();
-        const maxScore = maxScoreByBlock.get(attempt.courseBlockId);
-        if (
-          score === undefined ||
-          !Number.isFinite(score) ||
-          maxScore === undefined ||
-          !Number.isFinite(maxScore) ||
-          maxScore <= 0 ||
-          score < 0 ||
-          score > maxScore
-        ) {
-          return [];
-        }
-
-        return [score / maxScore];
-      });
-
-      averageQuizScore =
-        scoreRatios.length === 0
-          ? null
-          : scoreRatios.reduce((sum, ratio) => sum + ratio, 0) / scoreRatios.length;
-    }
+    const averageQuizScore =
+      scoreRatios.length === 0
+        ? null
+        : scoreRatios.reduce((sum, ratio) => sum + ratio, 0) / scoreRatios.length;
 
     return {
       users,

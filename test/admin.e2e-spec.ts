@@ -671,15 +671,16 @@ describe('Admin (e2e)', () => {
             enrollmentId: activeEnrollment.id,
             courseBlockId: quizOneId,
             attemptNumber: 1,
-            status: QuizAttemptStatus.GRADED,
-            score: 8,
+            // Auto-graded quizzes are stored as SUBMITTED with a 0..100 score.
+            status: QuizAttemptStatus.SUBMITTED,
+            score: 80,
           },
           {
             enrollmentId: activeEnrollment.id,
             courseBlockId: quizTwoId,
             attemptNumber: 1,
             status: QuizAttemptStatus.GRADED,
-            score: 15,
+            score: 75,
           },
         ],
       });
