@@ -21,7 +21,7 @@ import {
 import { PrismaService } from '../../../infrastructure/database/prisma/prisma.service.js';
 import { AuditService } from '../../audit/audit.service.js';
 import { UserService } from '../../users/user.service.js';
-import { AuthService } from '../auth.service.js';
+import { AuthService, REFRESH_REUSE_WINDOW_MS } from '../auth.service.js';
 import { RegisterRole } from '../dto/register.dto.js';
 
 describe('AuthService', () => {
@@ -170,6 +170,9 @@ describe('AuthService', () => {
         {
           sub: activeUser.id,
           role: activeUser.role,
+          email: activeUser.email,
+          firstName: activeUser.firstName,
+          lastName: activeUser.lastName,
         },
         expect.objectContaining({
           secret: 'test-access-secret',
@@ -263,6 +266,9 @@ describe('AuthService', () => {
         id: activeUser.id,
         role: activeUser.role,
         status: AccountStatus.ACTIVE,
+        email: activeUser.email,
+        firstName: activeUser.firstName,
+        lastName: activeUser.lastName,
       },
       ...overrides,
     });
@@ -285,10 +291,24 @@ describe('AuthService', () => {
               id: true,
               role: true,
               status: true,
+              email: true,
+              firstName: true,
+              lastName: true,
             },
           },
         },
       });
+
+      expect(mockJwtService.signAsync).toHaveBeenCalledWith(
+        {
+          sub: activeUser.id,
+          role: activeUser.role,
+          email: activeUser.email,
+          firstName: activeUser.firstName,
+          lastName: activeUser.lastName,
+        },
+        expect.anything(),
+      );
 
       expect(result.accessToken).toBe('signed-access-token');
       expect(result.refreshToken).not.toBe(rawToken);
@@ -383,6 +403,98 @@ describe('AuthService', () => {
       mockPrisma.authSession.updateMany.mockResolvedValue({ count: 0 });
 
       await expect(service.refreshToken(rawToken)).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  describe('refreshToken reuse window', () => {
+    const rawToken = 'existing-refresh-token';
+    const session = () => ({
+      id: 'session-1',
+      userId: activeUser.id,
+      refreshTokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: null,
+      createdAt: new Date(),
+      user: {
+        id: activeUser.id,
+        role: activeUser.role,
+        status: AccountStatus.ACTIVE,
+        email: activeUser.email,
+        firstName: activeUser.firstName,
+        lastName: activeUser.lastName,
+      },
+    });
+
+    // A store keyed by the current token hash, so lookups behave like the real table.
+    function useSessionStore() {
+      let currentHash = hashToken(rawToken);
+      let revoked = false;
+      mockPrisma.authSession.findUnique.mockImplementation(
+        async ({ where }: { where: { refreshTokenHash: string } }) =>
+          where.refreshTokenHash === currentHash
+            ? {
+                ...session(),
+                refreshTokenHash: currentHash,
+                revokedAt: revoked ? new Date() : null,
+              }
+            : null,
+      );
+      mockPrisma.authSession.updateMany.mockImplementation(
+        async ({
+          where,
+          data,
+        }: {
+          where: { refreshTokenHash?: string };
+          data: { refreshTokenHash?: string; revokedAt?: Date };
+        }) => {
+          if (where.refreshTokenHash !== undefined && where.refreshTokenHash !== currentHash) {
+            return { count: 0 };
+          }
+          if (data.refreshTokenHash) currentHash = data.refreshTokenHash;
+          if (data.revokedAt) revoked = true;
+          return { count: 1 };
+        },
+      );
+      return { isRevoked: () => revoked };
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('lets a just-rotated token continue the session once, as after a reload that lost the new cookie', async () => {
+      useSessionStore();
+
+      const first = await service.refreshToken(rawToken);
+      const reused = await service.refreshToken(rawToken);
+
+      expect(reused.refreshToken).not.toBe(first.refreshToken);
+      expect(reused.accessToken).toBe('signed-access-token');
+
+      // Used once; the same old token is refused afterwards.
+      await expect(service.refreshToken(rawToken)).rejects.toThrow(UnauthorizedException);
+      // The newest token keeps working.
+      await expect(service.refreshToken(reused.refreshToken)).resolves.toBeTruthy();
+    });
+
+    it(`refuses a rotated-out token after ${REFRESH_REUSE_WINDOW_MS} ms`, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      useSessionStore();
+
+      await service.refreshToken(rawToken);
+      vi.setSystemTime(Date.now() + REFRESH_REUSE_WINDOW_MS + 1);
+
+      await expect(service.refreshToken(rawToken)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('logout with a just-rotated token revokes the session it moved to', async () => {
+      const store = useSessionStore();
+
+      const first = await service.refreshToken(rawToken);
+      await service.logout(rawToken);
+
+      expect(store.isRevoked()).toBe(true);
+      await expect(service.refreshToken(first.refreshToken)).rejects.toThrow(UnauthorizedException);
     });
   });
 

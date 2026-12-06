@@ -95,7 +95,12 @@ describe('Auth (e2e)', () => {
 
       expect(typeof response.body.accessToken).toBe('string');
       expect(response.body.refreshToken).toBeUndefined();
-      expect(tokenPayload(response.body.accessToken)).toMatchObject({ role: 'LECTURER' });
+      expect(tokenPayload(response.body.accessToken)).toMatchObject({
+        role: 'LECTURER',
+        email: lecturer.email,
+        firstName: 'Test',
+        lastName: 'Lecturer',
+      });
 
       const cookie = refreshCookieOf(response);
       expect(cookie).toMatch(/HttpOnly/i);
@@ -119,31 +124,43 @@ describe('Auth (e2e)', () => {
   });
 
   describe('refresh and logout', () => {
-    it('rotates the refresh token and rejects the old one afterwards', async () => {
+    it('rotates the refresh token; a rotated-out token resumes the session once, then is refused', async () => {
       const student = await registerUser(testApp, 'STUDENT');
-      const first = refreshCookieOf(await login(student.email).expect(200));
+      const first = refreshCookieOf(await login(student.email).expect(200)).split(';', 1)[0];
 
       const refreshed = await testApp
         .http()
         .post('/api/auth/refresh')
-        .set('Cookie', first.split(';', 1)[0])
+        .set('Cookie', first)
         .expect(200);
-      const second = refreshCookieOf(refreshed);
+      const second = refreshCookieOf(refreshed).split(';', 1)[0];
 
       expect(typeof refreshed.body.accessToken).toBe('string');
-      expect(second.split(';', 1)[0]).not.toBe(first.split(';', 1)[0]);
+      expect(second).not.toBe(first);
 
-      // The rotated-out token no longer works; the new one does.
-      await testApp
+      // A reload that aborted the refresh never stored `second`, so the browser sends
+      // `first` again: it continues the same session once, with a fresh token.
+      const resumed = await testApp
         .http()
         .post('/api/auth/refresh')
-        .set('Cookie', first.split(';', 1)[0])
-        .expect(401);
-      await testApp
-        .http()
-        .post('/api/auth/refresh')
-        .set('Cookie', second.split(';', 1)[0])
+        .set('Cookie', first)
         .expect(200);
+      const third = refreshCookieOf(resumed).split(';', 1)[0];
+      expect(third).not.toBe(second);
+
+      await testApp.http().post('/api/auth/refresh').set('Cookie', first).expect(401);
+      await testApp.http().post('/api/auth/refresh').set('Cookie', third).expect(200);
+    });
+
+    it('logout with a just-rotated token still ends the session', async () => {
+      const student = await registerUser(testApp, 'STUDENT');
+      const first = refreshCookieOf(await login(student.email).expect(200)).split(';', 1)[0];
+      const second = refreshCookieOf(
+        await testApp.http().post('/api/auth/refresh').set('Cookie', first).expect(200),
+      ).split(';', 1)[0];
+
+      await testApp.http().post('/api/auth/logout').set('Cookie', first).expect(204);
+      await testApp.http().post('/api/auth/refresh').set('Cookie', second).expect(401);
     });
 
     it('returns 401 without a refresh cookie or with a forged one', async () => {

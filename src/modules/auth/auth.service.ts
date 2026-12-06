@@ -17,13 +17,32 @@ import { type RegisterDto, RegisterRole } from './dto/register.dto.js';
 import type { AccessTokenPayload } from './types/access-token-payload.type.js';
 import type { IssuedAuthTokens } from './types/issued-auth-tokens.type.js';
 
+interface AccessTokenUser {
+  id: string;
+  role: UserRole;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+}
+
 const registerRoleMap = {
   [RegisterRole.STUDENT]: UserRole.STUDENT,
   [RegisterRole.LECTURER]: UserRole.LECTURER,
 } satisfies Record<RegisterRole, UserRole>;
 
+/**
+ * How long a rotated-out refresh token may still be exchanged. A page reload that
+ * aborts an in-flight refresh drops the response's new cookie, so the browser's next
+ * request still carries the old token. Within this window that token resumes the
+ * same session instead of signing the user out.
+ */
+export const REFRESH_REUSE_WINDOW_MS = 30_000;
+
 @Injectable()
 export class AuthService {
+  /** Rotated-out token hash -> its successor token, kept for REFRESH_REUSE_WINDOW_MS. */
+  private readonly recentRotations = new Map<string, { successor: string; expiresAt: number }>();
+
   constructor(
     private readonly userService: UserService,
     private readonly jwtService: JwtService,
@@ -57,7 +76,7 @@ export class AuthService {
       throw new ForbiddenException('This account has been suspended.');
     }
 
-    const accessToken = await this.generateAccessToken(user.id, user.role);
+    const accessToken = await this.generateAccessToken(user);
 
     const refresh = this.createRefreshToken();
 
@@ -90,6 +109,22 @@ export class AuthService {
     return { user };
   }
 
+  private rememberRotation(oldHash: string, successor: string) {
+    const now = Date.now();
+    for (const [key, entry] of this.recentRotations) {
+      if (entry.expiresAt <= now) this.recentRotations.delete(key);
+    }
+    this.recentRotations.set(oldHash, { successor, expiresAt: now + REFRESH_REUSE_WINDOW_MS });
+  }
+
+  /** Each rotated-out token can be reused once, and only inside the window. */
+  private takeRecentRotation(oldHash: string): string | null {
+    const entry = this.recentRotations.get(oldHash);
+    if (!entry) return null;
+    this.recentRotations.delete(oldHash);
+    return entry.expiresAt > Date.now() ? entry.successor : null;
+  }
+
   private hashRefreshToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
   }
@@ -102,8 +137,14 @@ export class AuthService {
     };
   }
 
-  async generateAccessToken(userId: string, role: UserRole): Promise<string> {
-    const payload: AccessTokenPayload = { sub: userId, role };
+  async generateAccessToken(user: AccessTokenUser): Promise<string> {
+    const payload: AccessTokenPayload = {
+      sub: user.id,
+      role: user.role,
+      email: user.email,
+      firstName: user.firstName ?? undefined,
+      lastName: user.lastName ?? undefined,
+    };
 
     return await this.jwtService.signAsync(payload, {
       secret: this.configService.getOrThrow<string>('JWT_ACCESS_SECRET'),
@@ -129,12 +170,25 @@ export class AuthService {
             id: true,
             role: true,
             status: true,
+            email: true,
+            firstName: true,
+            lastName: true,
           },
         },
       },
     });
 
-    if (!session || session.revokedAt !== null || session.expiresAt <= now) {
+    if (!session) {
+      // A token rotated out moments ago (lost response) continues through its
+      // successor; the successor goes through every check below again.
+      const successor = this.takeRecentRotation(hash);
+      if (successor) {
+        return this.refreshToken(successor);
+      }
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    if (session.revokedAt !== null || session.expiresAt <= now) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -170,7 +224,7 @@ export class AuthService {
 
     const newToken = this.createRefreshToken();
 
-    const accessToken = await this.generateAccessToken(session.user.id, session.user.role);
+    const accessToken = await this.generateAccessToken(session.user);
 
     const rotation = await this.prisma.authSession.updateMany({
       where: {
@@ -185,8 +239,15 @@ export class AuthService {
     });
 
     if (rotation.count !== 1) {
+      // Another request rotated this token first; follow it if it just did.
+      const successor = this.takeRecentRotation(hash);
+      if (successor) {
+        return this.refreshToken(successor);
+      }
       throw new UnauthorizedException('Invalid refresh token');
     }
+
+    this.rememberRotation(hash, newToken.token);
 
     return {
       accessToken,
@@ -202,7 +263,7 @@ export class AuthService {
 
     const hash = this.hashRefreshToken(refreshToken);
 
-    await this.prisma.authSession.updateMany({
+    const revoked = await this.prisma.authSession.updateMany({
       where: {
         refreshTokenHash: hash,
         revokedAt: null,
@@ -211,5 +272,13 @@ export class AuthService {
         revokedAt: new Date(),
       },
     });
+
+    // Signing out with a just-rotated token still ends the session it moved to.
+    if (revoked.count === 0) {
+      const successor = this.takeRecentRotation(hash);
+      if (successor) {
+        await this.logout(successor);
+      }
+    }
   }
 }
