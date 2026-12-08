@@ -14,6 +14,13 @@ if (!process.env.DATABASE_URL) {
 
 const PASSWORD = 'password123';
 
+// Demo media are real files served by the frontend (public/demo/ in dath261-lms-frontend),
+// made by the team for this project. Point SEED_MEDIA_BASE_URL at another frontend (for example
+// http://localhost:3000/demo) to use local copies.
+const MEDIA_BASE_URL = (
+  process.env.SEED_MEDIA_BASE_URL ?? 'https://dath261-lms-frontend.vercel.app/demo'
+).replace(/\/+$/, '');
+
 const users = [
   ['seed-user-student', 'student@dath261.dev', 'An', 'Nguyen', 'STUDENT'],
   ['seed-user-classmate', 'classmate@dath261.dev', 'Binh', 'Tran', 'STUDENT'],
@@ -54,9 +61,9 @@ const blocks = [
     'Week 1 slides',
     1,
     {
-      url: 'https://example.com/dath261/week-1-slides.pdf',
+      url: `${MEDIA_BASE_URL}/week-1-slides.pdf`,
       fileName: 'week-1-slides.pdf',
-      sizeBytes: 482133,
+      sizeBytes: 1183920,
     },
   ],
   [
@@ -65,7 +72,8 @@ const blocks = [
     'VIDEO',
     'Graph search lecture',
     2,
-    { url: 'https://example.com/dath261/graph-search.mp4', durationSeconds: 754 },
+    // 2:30 lecture; the workspace reference below jumps to 1:35, the "BFS step by step" part.
+    { url: `${MEDIA_BASE_URL}/graph-search.mp4`, durationSeconds: 150 },
   ],
   ['seed-block-quiz', 'seed-course-algorithms', 'QUIZ', 'Quiz 1', 3, null],
   [
@@ -83,9 +91,9 @@ const blocks = [
     'Normal forms handout',
     1,
     {
-      url: 'https://example.com/dath261/normal-forms.pdf',
+      url: `${MEDIA_BASE_URL}/normal-forms.pdf`,
       fileName: 'normal-forms.pdf',
-      sizeBytes: 120400,
+      sizeBytes: 4617,
     },
   ],
   ['seed-block-draft', 'seed-course-draft', 'FILE', 'Parsing notes', 0, null],
@@ -173,18 +181,23 @@ try {
     );
   }
   // Seed blocks made by an older seed had less content and other positions: add the missing
-  // content keys (keys already there win) and put the seed blocks back in seed order.
+  // content keys (keys already there win) and put the seed blocks back in seed order. Blocks
+  // still pointing at the old example.com placeholder media take the real demo media instead.
   for (const [id, courseId, type, title, position, content] of blocks) {
     await client.query(
       `INSERT INTO course_blocks (id, course_id, type, title, position, content, updated_at)
        VALUES ($1, $2, $3::"BlockType", $4, $5, $6, now())
        ON CONFLICT (id) DO UPDATE SET
          position = EXCLUDED.position,
-         content = COALESCE(
-           EXCLUDED.content || course_blocks.content,
-           course_blocks.content,
-           EXCLUDED.content
-         )`,
+         content = CASE
+           WHEN course_blocks.content->>'url' LIKE 'https://example.com/dath261/%'
+             THEN course_blocks.content || EXCLUDED.content
+           ELSE COALESCE(
+             EXCLUDED.content || course_blocks.content,
+             course_blocks.content,
+             EXCLUDED.content
+           )
+         END`,
       [id, courseId, type, title, position, content],
     );
   }
