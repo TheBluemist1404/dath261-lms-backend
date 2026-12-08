@@ -52,6 +52,16 @@ export class QuizAttemptDetailResponseDto {
   @ApiPropertyOptional({ description: 'Grading timestamp.', nullable: true })
   gradedAt: Date | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Lecturer feedback on this attempt. Shown to the Student even before results are released.',
+    nullable: true,
+  })
+  feedback: string | null;
+
+  @ApiPropertyOptional({ description: 'When the feedback was last changed.', nullable: true })
+  feedbackAt: Date | null;
+
   @ApiProperty({ description: 'Student who owns this attempt.', type: AttemptStudentSummaryDto })
   student: AttemptStudentSummaryDto;
 

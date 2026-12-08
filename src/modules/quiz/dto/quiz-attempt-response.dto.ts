@@ -57,6 +57,16 @@ export class QuizAttemptResponseDto {
   @ApiPropertyOptional({ description: 'Submission timestamp.', nullable: true })
   submittedAt: Date | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Lecturer feedback on this attempt. Shown to the Student even before results are released.',
+    nullable: true,
+  })
+  feedback: string | null;
+
+  @ApiPropertyOptional({ description: 'When the feedback was last changed.', nullable: true })
+  feedbackAt: Date | null;
+
   @ApiProperty({ description: 'Whether the Lecturer has released results.', example: false })
   resultsReleased: boolean;
 

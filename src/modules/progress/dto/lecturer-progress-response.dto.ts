@@ -87,6 +87,12 @@ export class LecturerQuizAttemptDto {
   @ApiProperty({ nullable: true })
   gradedAt!: Date | null;
 
+  @ApiProperty({ nullable: true, description: 'Lecturer feedback on the attempt.' })
+  feedback!: string | null;
+
+  @ApiProperty({ nullable: true })
+  feedbackAt!: Date | null;
+
   @ApiProperty({ type: QuizBlockSummaryDto })
   quizBlock!: QuizBlockSummaryDto;
 }

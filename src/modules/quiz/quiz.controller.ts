@@ -38,6 +38,7 @@ import { QuizQuestionInputDto } from './dto/quiz-question-input.dto.js';
 import { QuizResponseDto } from './dto/quiz-response.dto.js';
 import { QuizStudentResponseDto } from './dto/quiz-student-response.dto.js';
 import { SubmitQuizAttemptDto } from './dto/submit-quiz-attempt.dto.js';
+import { UpdateAttemptFeedbackDto } from './dto/update-attempt-feedback.dto.js';
 import { UpdateQuizConfigDto } from './dto/update-quiz-config.dto.js';
 import { QuizService } from './quiz.service.js';
 
@@ -210,6 +211,42 @@ export class QuizController {
     @Req() req: { user: AuthenticatedUser },
   ): Promise<QuizAttemptDetailResponseDto> {
     return this.quizService.getAttemptForLecturer(courseId, blockId, attemptId, req.user.userId);
+  }
+
+  @Patch(':blockId/attempts/:attemptId/feedback')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.LECTURER)
+  @ApiOperation({
+    summary: 'Leave or update written feedback on a Student attempt (Lecturer only)',
+    description:
+      'Replaces the feedback text. An empty string clears it. The Student sees the feedback ' +
+      'in their attempt history right away, even before results are released, and gets a ' +
+      'FEEDBACK_RECEIVED notification when the feedback is new or changed.',
+  })
+  @ApiParam({ name: 'courseId', description: 'ID of the course' })
+  @ApiParam({ name: 'blockId', description: 'ID of the QUIZ block' })
+  @ApiParam({ name: 'attemptId', description: 'ID of the attempt' })
+  @ApiOkResponse({ description: 'Feedback saved.', type: QuizAttemptDetailResponseDto })
+  @ApiBadRequestResponse({
+    description: 'Feedback longer than 2000 characters, or the attempt is not submitted.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.' })
+  @ApiForbiddenResponse({ description: 'You do not own this course.' })
+  @ApiNotFoundResponse({ description: 'Course, quiz, or attempt not found.' })
+  updateAttemptFeedback(
+    @Param('courseId') courseId: string,
+    @Param('blockId') blockId: string,
+    @Param('attemptId') attemptId: string,
+    @Req() req: { user: AuthenticatedUser },
+    @Body() dto: UpdateAttemptFeedbackDto,
+  ): Promise<QuizAttemptDetailResponseDto> {
+    return this.quizService.updateAttemptFeedback(
+      courseId,
+      blockId,
+      attemptId,
+      req.user.userId,
+      dto,
+    );
   }
 
   // ===========================================================================

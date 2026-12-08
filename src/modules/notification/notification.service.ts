@@ -176,6 +176,32 @@ export class NotificationService {
   // Public — user-facing queries
   // ---------------------------------------------------------------------------
 
+  /**
+   * FR-NT-01 — FEEDBACK_RECEIVED.
+   *
+   * Tells one student that the lecturer left (or changed) written feedback on
+   * one of their quiz attempts. Targets the quiz block so the client opens the
+   * quiz in the reader, where the attempt history shows the feedback.
+   */
+  async notifyFeedbackReceived(
+    tx: Prisma.TransactionClient,
+    studentUserId: string,
+    course: NotificationCourseRef,
+    block: NotificationBlockRef,
+    attemptNumber: number,
+  ): Promise<void> {
+    await tx.notification.create({
+      data: {
+        userId: studentUserId,
+        type: NotificationType.FEEDBACK_RECEIVED,
+        title: 'New feedback',
+        message: `Your lecturer left feedback on attempt #${attemptNumber} of ${block.title} in ${course.title}.`,
+        targetType: NOTIFICATION_TARGET_TYPE.COURSE_BLOCK,
+        targetId: block.id,
+      },
+    });
+  }
+
   async listMyNotifications(
     userId: string,
     query: NotificationQueryDto,
