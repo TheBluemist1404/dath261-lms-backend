@@ -292,6 +292,8 @@ export class ProgressService {
           startedAt: true,
           submittedAt: true,
           gradedAt: true,
+          feedback: true,
+          feedbackAt: true,
           quizBlock: { select: { title: true } },
         },
       });

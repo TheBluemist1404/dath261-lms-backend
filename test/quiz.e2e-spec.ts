@@ -1216,6 +1216,214 @@ describe('Quiz (e2e)', () => {
   });
 
   // ===========================================================================
+  // PATCH /quizzes/:blockId/attempts/:attemptId/feedback (Lecturer)
+  // ===========================================================================
+  describe('PATCH /quizzes/:blockId/attempts/:attemptId/feedback (Lecturer)', () => {
+    async function submitOne() {
+      const quiz = await createQuizViaApi([trueFalseQuestion()]);
+      const q = quiz.questions[0];
+      const submit = await testApp
+        .http()
+        .post(`${basePath()}/${quiz.id}/attempts`)
+        .set(student.auth)
+        .send({ answers: [{ questionId: q.id, booleanAnswer: false }] })
+        .expect(201);
+      return { quiz, attemptId: submit.body.id as string };
+    }
+
+    const feedbackPath = (quizId: string, attemptId: string) =>
+      `${basePath()}/${quizId}/attempts/${attemptId}/feedback`;
+
+    it('should save trimmed feedback and return the attempt detail', async () => {
+      const { quiz, attemptId } = await submitOne();
+
+      const res = await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: '  Re-read the HTTP chapter.  ' })
+        .expect(200);
+
+      expect(res.body.id).toBe(attemptId);
+      expect(res.body.feedback).toBe('Re-read the HTTP chapter.');
+      expect(res.body.feedbackAt).toEqual(expect.any(String));
+      expect(res.body.student.userId).toBe(student.id);
+      expect(res.body.answers).toHaveLength(1);
+
+      const detail = await testApp
+        .http()
+        .get(`${basePath()}/${quiz.id}/attempts/${attemptId}`)
+        .set(lecturer.auth)
+        .expect(200);
+      expect(detail.body.feedback).toBe('Re-read the HTTP chapter.');
+    });
+
+    it('should show feedback to the Student before results are released', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'Close, check question 1.' })
+        .expect(200);
+
+      const mine = await testApp
+        .http()
+        .get(`${basePath()}/${quiz.id}/my-attempts`)
+        .set(student.auth)
+        .expect(200);
+      expect(mine.body[0].resultsReleased).toBe(false);
+      expect(mine.body[0].answers).toBeNull();
+      expect(mine.body[0].feedback).toBe('Close, check question 1.');
+
+      const latest = await testApp
+        .http()
+        .get(`${basePath()}/${quiz.id}/my-latest-attempt`)
+        .set(student.auth)
+        .expect(200);
+      expect(latest.body.feedback).toBe('Close, check question 1.');
+    });
+
+    it('should include feedback in the roster progress detail', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'Nice.' })
+        .expect(200);
+
+      const enrollment = await testApp.prisma.enrollment.findFirstOrThrow({
+        where: { userId: student.id, courseId },
+      });
+      const progress = await testApp
+        .http()
+        .get(`/api/courses/${courseId}/enrollments/${enrollment.id}/progress`)
+        .set(lecturer.auth)
+        .expect(200);
+      expect(progress.body.quizAttempts[0].feedback).toBe('Nice.');
+    });
+
+    it('should notify the Student once per new or changed feedback, not on clear', async () => {
+      const { quiz, attemptId } = await submitOne();
+      const send = (feedback: string) =>
+        testApp
+          .http()
+          .patch(feedbackPath(quiz.id, attemptId))
+          .set(lecturer.auth)
+          .send({ feedback })
+          .expect(200);
+
+      await send('First note');
+      await send('First note'); // unchanged
+      await send('Second note');
+      const cleared = await send('   ');
+      expect(cleared.body.feedback).toBeNull();
+      expect(cleared.body.feedbackAt).toBeNull();
+
+      const notifications = await testApp.prisma.notification.findMany({
+        where: { userId: student.id, type: NotificationType.FEEDBACK_RECEIVED },
+      });
+      expect(notifications).toHaveLength(2);
+      expect(notifications[0].targetType).toBe(NOTIFICATION_TARGET_TYPE.COURSE_BLOCK);
+      expect(notifications[0].targetId).toBe(quiz.id);
+      expect(notifications[0].message).toContain('attempt #1');
+
+      const list = await testApp
+        .http()
+        .get('/api/users/me/notifications')
+        .set(student.auth)
+        .expect(200);
+      const fromApi = list.body.data.find(
+        (n: { type: string }) => n.type === NotificationType.FEEDBACK_RECEIVED,
+      );
+      expect(fromApi.courseId).toBe(courseId);
+    });
+
+    it('should save feedback without notifying a student who left the course', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp.prisma.enrollment.updateMany({
+        where: { userId: student.id, courseId },
+        data: { status: EnrollmentStatus.LEFT, leftAt: new Date() },
+      });
+
+      const res = await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'For the record.' })
+        .expect(200);
+      expect(res.body.feedback).toBe('For the record.');
+
+      const count = await testApp.prisma.notification.count({
+        where: { userId: student.id, type: NotificationType.FEEDBACK_RECEIVED },
+      });
+      expect(count).toBe(0);
+    });
+
+    it('should reject feedback over 2000 characters with 400', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'x'.repeat(2001) })
+        .expect(400);
+    });
+
+    it('should reject a missing feedback field with 400', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({})
+        .expect(400);
+    });
+
+    it('should return 403 for a non-owner Lecturer and for the Student', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(otherLecturer.auth)
+        .send({ feedback: 'hi' })
+        .expect(403);
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(student.auth)
+        .send({ feedback: 'hi' })
+        .expect(403);
+    });
+
+    it('should return 404 for an attempt of another quiz', async () => {
+      const { attemptId } = await submitOne();
+      const otherQuiz = await createQuizViaApi();
+      await testApp
+        .http()
+        .patch(feedbackPath(otherQuiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'hi' })
+        .expect(404);
+    });
+
+    it('should return 400 for an attempt still in progress', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp.prisma.quizAttempt.update({
+        where: { id: attemptId },
+        data: { status: QuizAttemptStatus.IN_PROGRESS },
+      });
+      await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'hi' })
+        .expect(400);
+    });
+  });
+
+  // ===========================================================================
   // Aggregation across attempts
   // ===========================================================================
   describe('aggregation across attempts', () => {

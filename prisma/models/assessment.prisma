@@ -33,6 +33,11 @@ model QuizAttempt {
   // True when submittedAt > QuizConfig.deadline AND QuizConfig.allowLate = true.
   isLate Boolean @default(false) @map("is_late")
 
+  // Lecturer's written feedback on this attempt. Visible to the Student
+  // whether or not results were released.
+  feedback   String?
+  feedbackAt DateTime? @map("feedback_at")
+
   @@unique([enrollmentId, courseBlockId, attemptNumber])
   @@index([enrollmentId])
   @@index([courseBlockId])

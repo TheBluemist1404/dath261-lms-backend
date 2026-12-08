@@ -34,6 +34,7 @@ import {
   StudentQuizQuestionResponseDto,
 } from './dto/quiz-student-response.dto.js';
 import { SubmitAnswerDto, SubmitQuizAttemptDto } from './dto/submit-quiz-attempt.dto.js';
+import { UpdateAttemptFeedbackDto } from './dto/update-attempt-feedback.dto.js';
 import { UpdateQuizConfigDto } from './dto/update-quiz-config.dto.js';
 import {
   type AttemptGradingResult,
@@ -57,6 +58,21 @@ const quizDefinitionInclude = {
     },
   },
 } satisfies Prisma.CourseBlockInclude;
+
+/**
+ * Prisma include used when loading an attempt for the Lecturer view.
+ */
+const lecturerAttemptInclude = {
+  enrollment: {
+    select: {
+      user: { select: { id: true, email: true, firstName: true, lastName: true } },
+    },
+  },
+} satisfies Prisma.QuizAttemptInclude;
+
+type LecturerAttempt = Prisma.QuizAttemptGetPayload<{
+  include: typeof lecturerAttemptInclude;
+}>;
 
 type QuizDefinitionBlock = Prisma.CourseBlockGetPayload<{
   include: typeof quizDefinitionInclude;
@@ -494,13 +510,7 @@ export class QuizService {
         orderBy: [{ submittedAt: 'desc' }, { attemptNumber: 'desc' }],
         skip,
         take: limit,
-        include: {
-          enrollment: {
-            select: {
-              user: { select: { id: true, email: true, firstName: true, lastName: true } },
-            },
-          },
-        },
+        include: lecturerAttemptInclude,
       }),
     ]);
 
@@ -530,13 +540,7 @@ export class QuizService {
 
     const attempt = await this.prisma.quizAttempt.findFirst({
       where: { id: attemptId, courseBlockId: blockId },
-      include: {
-        enrollment: {
-          select: {
-            user: { select: { id: true, email: true, firstName: true, lastName: true } },
-          },
-        },
-      },
+      include: lecturerAttemptInclude,
     });
 
     if (!attempt) {
@@ -544,6 +548,73 @@ export class QuizService {
     }
 
     return this.toLecturerAttemptDetailResponse(attempt, block);
+  }
+
+  /**
+   * Saves the Lecturer's written feedback on one attempt. An empty string
+   * clears it. The Student is notified when the feedback is new or changed,
+   * not when it is cleared or saved unchanged, and only while they can still
+   * open the course (ACTIVE or COMPLETED enrollment).
+   */
+  async updateAttemptFeedback(
+    courseId: string,
+    blockId: string,
+    attemptId: string,
+    lecturerId: string,
+    dto: UpdateAttemptFeedbackDto,
+  ): Promise<QuizAttemptDetailResponseDto> {
+    const course = await this.checkCourseOwnership(courseId, lecturerId);
+    const block = await this.loadQuizBlock(courseId, blockId);
+
+    const existing = await this.prisma.quizAttempt.findFirst({
+      where: { id: attemptId, courseBlockId: blockId },
+      select: {
+        id: true,
+        status: true,
+        attemptNumber: true,
+        feedback: true,
+        enrollment: { select: { userId: true, status: true } },
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Attempt not found.');
+    }
+
+    if (existing.status === QuizAttemptStatus.IN_PROGRESS) {
+      throw new BadRequestException('Feedback can only be left on a submitted attempt.');
+    }
+
+    const feedback = dto.feedback.length > 0 ? dto.feedback : null;
+    const changed = feedback !== existing.feedback;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.quizAttempt.update({
+        where: { id: existing.id },
+        data: changed ? { feedback, feedbackAt: feedback ? new Date() : null } : {},
+        include: lecturerAttemptInclude,
+      });
+
+      // A student who left the course can no longer open the quiz, so they
+      // are not told about it (the feedback is still saved).
+      const canOpenQuiz =
+        existing.enrollment.status === EnrollmentStatus.ACTIVE ||
+        existing.enrollment.status === EnrollmentStatus.COMPLETED;
+
+      if (changed && feedback && canOpenQuiz) {
+        await this.notificationService.notifyFeedbackReceived(
+          tx,
+          existing.enrollment.userId,
+          { id: course.id, title: course.title },
+          { id: block.id, title: block.title },
+          existing.attemptNumber,
+        );
+      }
+
+      return result;
+    });
+
+    return this.toLecturerAttemptDetailResponse(updated, block);
   }
 
   // ---------------------------------------------------------------------------
@@ -845,20 +916,14 @@ export class QuizService {
       isLate: attempt.isLate,
       submittedAt: attempt.submittedAt,
       resultsReleased: released,
+      feedback: attempt.feedback,
+      feedbackAt: attempt.feedbackAt,
       answers: released ? this.buildStudentAnswerResults(attempt, block) : null,
     };
   }
 
   private toLecturerAttemptDetailResponse(
-    attempt: Prisma.QuizAttemptGetPayload<{
-      include: {
-        enrollment: {
-          select: {
-            user: { select: { id: true; email: true; firstName: true; lastName: true } };
-          };
-        };
-      };
-    }>,
+    attempt: LecturerAttempt,
     block: QuizDefinitionBlock,
   ): QuizAttemptDetailResponseDto {
     return {
@@ -872,6 +937,8 @@ export class QuizService {
       startedAt: attempt.startedAt,
       submittedAt: attempt.submittedAt,
       gradedAt: attempt.gradedAt,
+      feedback: attempt.feedback,
+      feedbackAt: attempt.feedbackAt,
       student: {
         userId: attempt.enrollment.user.id,
         email: attempt.enrollment.user.email,
