@@ -43,5 +43,7 @@ model User {
 
   authSessions AuthSession[]
 
+  passwordResetTokens PasswordResetToken[]
+
   @@map("users")
 }

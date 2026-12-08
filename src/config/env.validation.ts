@@ -2,6 +2,15 @@ const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
 
 type NodeEnvironment = (typeof NODE_ENV_VALUES)[number];
 
+const MAIL_TRANSPORT_VALUES = ['log', 'brevo'] as const;
+
+type MailTransport = (typeof MAIL_TRANSPORT_VALUES)[number];
+
+function firstOrigin(corsOrigin: string): string {
+  const origin = corsOrigin.split(',')[0]?.trim();
+  return origin && origin !== '*' ? origin : 'http://localhost:3000';
+}
+
 function parseBoolean(value: unknown, fallback: boolean): boolean {
   if (value === undefined || value === null || value === '') {
     return fallback;
@@ -47,8 +56,27 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     throw new Error('DATABASE_URL is required.');
   }
 
+  const mailTransport = String(config.MAIL_TRANSPORT ?? 'log').trim() || 'log';
+
+  if (!MAIL_TRANSPORT_VALUES.includes(mailTransport as MailTransport)) {
+    throw new Error(`MAIL_TRANSPORT must be one of: ${MAIL_TRANSPORT_VALUES.join(', ')}.`);
+  }
+
+  if (mailTransport === 'brevo') {
+    for (const key of ['BREVO_API_KEY', 'MAIL_FROM_EMAIL'] as const) {
+      if (!String(config[key] ?? '').trim()) {
+        throw new Error(`${key} is required when MAIL_TRANSPORT=brevo.`);
+      }
+    }
+  }
+
+  // Links in emails point at the frontend. Defaults to the first CORS origin.
+  const appUrl = String(config.APP_URL ?? '').trim() || firstOrigin(corsOrigin);
+
   return {
     ...config,
+    MAIL_TRANSPORT: mailTransport,
+    APP_URL: appUrl.replace(/\/+$/, ''),
     NODE_ENV: nodeEnv,
     PORT: port,
     CORS_ORIGIN: corsOrigin,

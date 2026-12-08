@@ -156,6 +156,12 @@ export class AuthService {
         data: { revokedAt: now },
       });
 
+      // A reset link requested before the change must not undo it.
+      await tx.passwordResetToken.updateMany({
+        where: { userId, usedAt: null },
+        data: { usedAt: now },
+      });
+
       await this.auditService.record(
         {
           actorId: userId,

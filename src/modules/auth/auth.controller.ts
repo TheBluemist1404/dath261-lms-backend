@@ -8,9 +8,11 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  ApiAcceptedResponse,
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
@@ -22,25 +24,38 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
 import { Public } from './decorators/public.decorator.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
+import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { AuthTokenResponseDto } from './dto/responses/auth-token-response.dto.js';
+import { ForgotPasswordResponseDto } from './dto/responses/forgot-password-response.dto.js';
 import { RegisterResponseDto } from './dto/responses/register-response.dto.js';
+import { AuthThrottlerGuard } from './guards/auth-throttler.guard.js';
+import { PasswordResetService } from './password-reset.service.js';
 import type { AuthenticatedUser } from './types/authenticated-user.type.js';
 import type { IssuedAuthTokens } from './types/issued-auth-tokens.type.js';
+
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
+
+export const FORGOT_PASSWORD_MESSAGE =
+  'If an account exists for that email, a password reset link is on its way.';
 
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly passwordResetService: PasswordResetService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -231,5 +246,42 @@ export class AuthController {
       dto,
       typeof refreshToken === 'string' && refreshToken.length > 0 ? refreshToken : undefined,
     );
+  }
+
+  @Public()
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(AuthThrottlerGuard)
+  @Throttle({ default: { limit: 5, ttl: FIFTEEN_MINUTES_MS } })
+  @ApiOperation({
+    summary: 'Request a password reset email',
+    description:
+      'Emails a single-use reset link valid for 30 minutes when the address belongs to an active account. The response is the same whether or not the account exists.',
+  })
+  @ApiAcceptedResponse({ type: ForgotPasswordResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid request body.' })
+  @ApiTooManyRequestsResponse({ description: 'Too many requests from this client.' })
+  async forgotPassword(@Body() dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+    await this.passwordResetService.requestReset(dto.email);
+    return { message: FORGOT_PASSWORD_MESSAGE };
+  }
+
+  @Public()
+  @Post('password/reset')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(AuthThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: FIFTEEN_MINUTES_MS } })
+  @ApiOperation({
+    summary: 'Set a new password with a reset token',
+    description:
+      'Redeems the token from the reset email, sets the new password and signs the account out everywhere.',
+  })
+  @ApiNoContentResponse({ description: 'Password changed and every session revoked.' })
+  @ApiBadRequestResponse({
+    description: 'Invalid body, or the token is invalid, used or expired.',
+  })
+  @ApiTooManyRequestsResponse({ description: 'Too many requests from this client.' })
+  async resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
+    await this.passwordResetService.resetPassword(dto.token, dto.password);
   }
 }

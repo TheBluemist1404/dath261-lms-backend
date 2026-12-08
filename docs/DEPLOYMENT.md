@@ -25,8 +25,23 @@ checks `/health` and an admin login, so a broken start command fails the pull re
 | `JWT_ACCESS_SECRET` | yes | a long random string | Signs access tokens and collaboration tickets. |
 | `CORS_ORIGIN` | set it in production | `https://<frontend>.vercel.app` | Comma-separated list. Defaults to `http://localhost:3000`. |
 | `SWAGGER_ENABLED` | no | `true` | Serves `/docs`. Defaults to `false` when `NODE_ENV=production`. |
+| `APP_URL` | set it in production | `https://<frontend>.vercel.app` | Frontend origin used in email links. Defaults to the first `CORS_ORIGIN`. |
+| `MAIL_TRANSPORT` | no | `brevo` | `log` (default) writes emails to the server log instead of sending them; `brevo` sends through Brevo. |
+| `BREVO_API_KEY` | with `brevo` | `xkeysib-…` | Brevo → SMTP & API → API keys. |
+| `MAIL_FROM_EMAIL` | with `brevo` | `you@gmail.com` | Must be a sender verified in Brevo (Senders, domains & dedicated IPs → Senders). |
+| `MAIL_FROM_NAME` | no | `Nodus` | Sender display name. Defaults to `Nodus`. |
 | `NODE_VERSION` | Render only | `24` | Matches `.nvmrc`. |
 | `SHADOW_DATABASE_URL` | no | `postgresql://…/shadow` | Only for `pnpm db:check-migrations`. Never point it at real data. |
+
+### Email (password recovery)
+
+`POST /api/auth/password/forgot` emails a single-use link to `APP_URL/reset-password?token=…` that
+expires after 30 minutes. With the default `MAIL_TRANSPORT=log`, nothing is sent: outside production the
+whole email, link included, is printed to the server log, which is enough for local development and
+tests. In production the log only records that an email was not delivered, so password recovery needs
+`MAIL_TRANSPORT=brevo` there. Brevo is used over HTTPS because Render's free web services block outbound
+SMTP ports. Its free plan sends 300 emails a day, and a single verified sender address is enough; no
+domain is needed.
 
 Keep real values in Render's environment settings and in your own `.env`, never in the repository.
 
@@ -111,3 +126,5 @@ that one command. Never use it on production.
    another browser. Edits show up on both sides within a few seconds, which shows `VITE_COLLAB_URL`
    (`wss://<backend>/api/collab`) is right.
 5. Sign out and back in; the session refresh works (the refresh cookie lives on `/api/auth`).
+6. On the login page, use "Forgot password?" with an account whose inbox you can read. The email arrives
+   and its link sets a new password (needs `MAIL_TRANSPORT=brevo`).
