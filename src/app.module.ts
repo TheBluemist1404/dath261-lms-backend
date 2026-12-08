@@ -19,6 +19,7 @@ import { ProgressModule } from './modules/progress/progress.module.js';
 import { QuizModule } from './modules/quiz/quiz.module.js';
 import { ReferencesModule } from './modules/references/references.module.js';
 import { SearchModule } from './modules/search/search.module.js';
+import { UsersModule } from './modules/users/user.module.js';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
 
 @Module({
@@ -34,6 +35,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
     CourseBlockModule,
     CourseModule,
     AuthModule,
+    UsersModule,
     CollaborationModule,
     WorkspacesModule,
     PagesModule,

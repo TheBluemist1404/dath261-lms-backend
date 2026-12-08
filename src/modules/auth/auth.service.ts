@@ -1,4 +1,10 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
@@ -12,6 +18,7 @@ import {
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { UserService } from '../users/user.service.js';
+import type { ChangePasswordDto } from './dto/change-password.dto.js';
 import type { LoginDto } from './dto/login.dto.js';
 import { type RegisterDto, RegisterRole } from './dto/register.dto.js';
 import type { AccessTokenPayload } from './types/access-token-payload.type.js';
@@ -107,6 +114,72 @@ export class AuthService {
     });
 
     return { user };
+  }
+
+  /**
+   * Changes the signed-in user's password after checking the current one, then
+   * signs out every other session. The session behind `refreshToken` (the caller's
+   * own refresh cookie, when the browser sent it) stays signed in.
+   */
+  async changePassword(userId: string, dto: ChangePasswordDto, refreshToken?: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, passwordHash: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    // 400, not 401: a 401 would make the client treat its session as expired.
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new BadRequestException('Current password is incorrect');
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('New password must differ from the current password');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    const keepHash = this.currentSessionHash(refreshToken);
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { passwordHash } });
+
+      const revoked = await tx.authSession.updateMany({
+        where: {
+          userId,
+          revokedAt: null,
+          ...(keepHash && { refreshTokenHash: { not: keepHash } }),
+        },
+        data: { revokedAt: now },
+      });
+
+      await this.auditService.record(
+        {
+          actorId: userId,
+          action: AuditAction.SECURITY_EVENT,
+          entityType: AuditEntityType.USER,
+          entityId: userId,
+          metadata: {
+            event: 'PASSWORD_CHANGED',
+            otherSessionsRevoked: revoked.count,
+          },
+        },
+        tx,
+      );
+    });
+  }
+
+  /** Hash of the session a refresh cookie currently points at, following a just-made rotation. */
+  private currentSessionHash(refreshToken?: string): string | null {
+    if (!refreshToken) return null;
+    const hash = this.hashRefreshToken(refreshToken);
+    const rotation = this.recentRotations.get(hash);
+    return rotation && rotation.expiresAt > Date.now()
+      ? this.hashRefreshToken(rotation.successor)
+      : hash;
   }
 
   private rememberRotation(oldHash: string, successor: string) {
