@@ -1279,6 +1279,27 @@ describe('Quiz (e2e)', () => {
       expect(fromApi.courseId).toBe(courseId);
     });
 
+    it('should save feedback without notifying a student who left the course', async () => {
+      const { quiz, attemptId } = await submitOne();
+      await testApp.prisma.enrollment.updateMany({
+        where: { userId: student.id, courseId },
+        data: { status: EnrollmentStatus.LEFT, leftAt: new Date() },
+      });
+
+      const res = await testApp
+        .http()
+        .patch(feedbackPath(quiz.id, attemptId))
+        .set(lecturer.auth)
+        .send({ feedback: 'For the record.' })
+        .expect(200);
+      expect(res.body.feedback).toBe('For the record.');
+
+      const count = await testApp.prisma.notification.count({
+        where: { userId: student.id, type: NotificationType.FEEDBACK_RECEIVED },
+      });
+      expect(count).toBe(0);
+    });
+
     it('should reject feedback over 2000 characters with 400', async () => {
       const { quiz, attemptId } = await submitOne();
       await testApp

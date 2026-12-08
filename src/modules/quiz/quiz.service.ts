@@ -549,7 +549,8 @@ export class QuizService {
   /**
    * Saves the Lecturer's written feedback on one attempt. An empty string
    * clears it. The Student is notified when the feedback is new or changed,
-   * not when it is cleared or saved unchanged.
+   * not when it is cleared or saved unchanged, and only while they can still
+   * open the course (ACTIVE or COMPLETED enrollment).
    */
   async updateAttemptFeedback(
     courseId: string,
@@ -568,7 +569,7 @@ export class QuizService {
         status: true,
         attemptNumber: true,
         feedback: true,
-        enrollment: { select: { userId: true } },
+        enrollment: { select: { userId: true, status: true } },
       },
     });
 
@@ -590,7 +591,13 @@ export class QuizService {
         include: lecturerAttemptInclude,
       });
 
-      if (changed && feedback) {
+      // A student who left the course can no longer open the quiz, so they
+      // are not told about it (the feedback is still saved).
+      const canOpenQuiz =
+        existing.enrollment.status === EnrollmentStatus.ACTIVE ||
+        existing.enrollment.status === EnrollmentStatus.COMPLETED;
+
+      if (changed && feedback && canOpenQuiz) {
         await this.notificationService.notifyFeedbackReceived(
           tx,
           existing.enrollment.userId,
