@@ -81,12 +81,19 @@ Every account uses the password `password123`:
 | Student | `student@dath261.dev` | Enrolled in Algorithms; owns the "Algorithms study group" workspace |
 | Student | `classmate@dath261.dev` | Member of the study group, for collaboration demos |
 | Lecturer | `lecturer@dath261.dev` | Owns Algorithms, Databases (published) and Compilers (draft) |
-
-Algorithms has a Markdown text lesson, a slides file, a lecture video (a workspace page references it at
-1:35) and "Quiz 1": three auto-graded questions (single choice, true/false, multiple choice), three
-attempts, best score counts. The answers are a queue, false, and Prim's + Kruskal's. Databases has a text
-lesson and a handout, so it can be used for a fresh enrollment.
 | Admin | `admin@dath261.dev` | Admin screens only; admins have no workspace |
+
+Algorithms has a Markdown text lesson, a slides PDF, a 2:30 lecture video (a workspace page references it
+at 1:35, the "BFS step by step" part) and "Quiz 1": three auto-graded questions (single choice,
+true/false, multiple choice), three attempts, best score counts. The answers are a queue, false, and
+Prim's + Kruskal's. Databases has a text lesson and a normal-forms handout PDF, so it can be used for a
+fresh enrollment.
+
+The video and PDFs are real files the team made for the demo. They live in the frontend repository under
+`public/demo/` and are served by Vercel at `https://dath261-lms-frontend.vercel.app/demo/…`. Set
+`SEED_MEDIA_BASE_URL` (for example `http://localhost:3000/demo`) to point the seed at another copy. A
+rerun of the seed swaps in these files only on seed blocks that still point at the old `example.com`
+placeholders; a block whose URL a lecturer already changed keeps it.
 
 ## Resetting a local database
 

@@ -15,54 +15,76 @@ Detailed requirements and system modelling live in Notion:
 
 Notion is canonical for product behavior, domain boundaries, authorization rules, and data modelling. This repository implements those decisions rather than redefining them independently.
 
+## Live deployment
+
+| What | URL |
+| --- | --- |
+| Web app (Vercel) | https://dath261-lms-frontend.vercel.app |
+| API (Render) | https://dath261-lms-backend.onrender.com/api |
+| Health | https://dath261-lms-backend.onrender.com/health |
+
+The free Render instance sleeps when idle, so the first request after a pause can take about 30 seconds.
+Demo accounts (all with password `password123`) are listed in [Demo data](#demo-data).
+
+## Features
+
+Every route below is under `/api` and documented in Swagger at `/docs`.
+
+| Area | Module | What it does |
+| --- | --- | --- |
+| Accounts | `auth`, `users`, `authorization` | Register, login, rotating refresh-token sessions (httpOnly cookie on `/api/auth`), logout, `GET /auth/me`; role guards for Student, Lecturer and Admin |
+| Courses | `courses`, `course-blocks` | Lecturer course CRUD, publish/unpublish, ordered content blocks (MODULE, TEXT, VIDEO, FILE, QUIZ) with modules holding child blocks; public catalog, search and guest outline |
+| Enrollment | `enrollments` | Enroll, leave, "my courses", lecturer roster, mark an enrollment completed |
+| Learning | `progress` | Block completion, resume position, per-course progress for students and lecturers |
+| Quizzes | `quiz` | Quiz authoring (top level or inside a module), availability window, deadline with late flag, attempt limits and scoring modes, automatic grading, attempt history, releasing results |
+| Notifications | `notification` | New content, assessment due and results released notifications, unread count, upcoming deadlines |
+| Workspaces | `workspaces`, `pages`, `search` | Student-owned workspaces, nested pages, archive and restore, members with roles, workspace search |
+| References | `references` | Links from workspace pages to course blocks (with a video timestamp), checked against the reader's course access |
+| Collaboration | `collaboration` | Hocuspocus/Yjs WebSocket at `/api/collab`: real-time page editing and presence, JWT plus membership check on connect, Yjs state stored per page in PostgreSQL |
+| Discussion | `discussion` | Discussion messages on shared pages; reporting users, courses, blocks, pages or messages to the admins |
+| Administration | `admin`, `audit` | User and course listing, suspend and restore, report review with actions, platform statistics; admin actions written to an audit log |
+
+The real-time collaboration component is evaluated by `pnpm eval:collab`; method and results are in
+[docs/COLLAB_EVAL.md](docs/COLLAB_EVAL.md).
+
 ## Architecture
 
 ```text
-React + Lexical
+React web app (Vercel)
       │
-      ├── REST /api ───────────> NestJS API
+      ├── REST /api ───────────> NestJS API (Render)
       │                           Auth / RBAC / LMS domains
       │                                  │
       │                                  ▼
       │                          PostgreSQL + Prisma
-      │
-      └── WebSocket + Yjs <────> Collaboration service
-                                  shared documents / presence
-
-NestJS API ─────────────────────> S3-compatible object storage
-                                  (when file storage is implemented)
+      │                                  ▲
+      └── WebSocket /api/collab ─> Hocuspocus + Yjs (inside the NestJS app)
+                                  shared pages / presence
 ```
 
-The backend follows NestJS conventions and organizes application code by business domain.
+Course videos and files are stored as URLs on their blocks; there is no file upload service.
 
 ```text
 src/
-├── config/
-├── health/
-├── infrastructure/
-│   └── database/
-│       └── prisma/
-└── modules/                 # created as reviewed domains enter implementation
+├── config/                  # environment validation
+├── health/                  # GET /health
+├── infrastructure/database/ # Prisma service
+├── generated/prisma/        # generated Prisma client (do not edit)
+└── modules/<domain>/        # one NestJS module per domain (controller, service, dto, tests)
+prisma/
+├── models/*.prisma          # schema split by domain
+└── migrations/              # every schema change ships as a migration
+scripts/                     # dev seed, local reset, collaboration evaluation
+test/                        # HTTP end-to-end tests against a real PostgreSQL database
 ```
 
-Domain modules are intentionally not scaffolded yet. Requirements and models are reviewed in Notion before persistent schemas and API behavior are committed.
+## Technology
 
-## Current Foundation
-
-- NestJS 12 + TypeScript
-- REST API prefix at `/api`
-- PostgreSQL + Prisma ORM foundation
-- environment validation with `@nestjs/config`
-- global Nest `ValidationPipe`
-- Swagger/OpenAPI at `/docs`
-- health endpoint at `/health`
-- Vitest + Supertest
-- Biome
-- Husky + lint-staged + commitlint
-- pnpm
-- GitHub Actions
-
-The Prisma schema currently contains only the PostgreSQL datasource and client generator. Domain models will be added after the corresponding Notion data-model decisions are reviewed.
+- NestJS 12 + TypeScript, REST API under `/api`, Swagger/OpenAPI at `/docs`
+- PostgreSQL + Prisma 7 (migrations checked in CI)
+- Hocuspocus 4 + Yjs for real-time collaboration
+- `class-validator` DTOs with the global `ValidationPipe`, JWT access tokens + refresh-token rotation
+- Vitest (unit) + Supertest (HTTP end-to-end), Biome, Husky + lint-staged + commitlint, pnpm, GitHub Actions
 
 ## Local Development
 
@@ -96,11 +118,11 @@ PowerShell:
 Copy-Item .env.example .env
 ```
 
-Set `DATABASE_URL` to your local or development PostgreSQL database, then validate the Prisma setup:
+Set `DATABASE_URL` to your local PostgreSQL database, then apply the migrations and add the demo data:
 
 ```bash
-pnpm prisma:validate
-pnpm prisma:generate
+pnpm db:deploy
+pnpm db:seed:dev
 ```
 
 Start the backend:
@@ -130,7 +152,10 @@ PORT=3001
 CORS_ORIGIN=http://localhost:3000
 SWAGGER_ENABLED=true
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/dath261_lms
+JWT_ACCESS_SECRET=<a long random string>
 ```
+
+All variables, including the production ones, are described in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Never commit real credentials or local `.env` files.
 
@@ -156,6 +181,22 @@ Every schema change needs a migration (`pnpm db:migrate --name <change>`); CI ch
 
 Do not create database entities speculatively. The reviewed Notion domain/data model drives Prisma models and migrations.
 
+### Demo data
+
+`pnpm db:seed:dev` adds four demo accounts, all with the password `password123`:
+
+| Role | Email |
+| --- | --- |
+| Student | `student@dath261.dev` |
+| Student | `classmate@dath261.dev` |
+| Lecturer | `lecturer@dath261.dev` |
+| Admin | `admin@dath261.dev` |
+
+It also adds three courses (Algorithms and Databases published, Compilers draft), an auto-graded quiz,
+a study-group workspace shared by the two students, and real demo media (a slides PDF, a handout PDF and
+a 2:30 lecture video served from the frontend's `public/demo/`). Details, including the quiz answers, are
+in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#demo-data).
+
 ## Quality Commands
 
 | Command | Purpose |
@@ -164,13 +205,19 @@ Do not create database entities speculatively. The reviewed Notion domain/data m
 | `pnpm build` | Compile the backend into `dist/` (entry `dist/src/main.js`) |
 | `pnpm start:prod` | Run the compiled backend |
 | `pnpm typecheck` | Run TypeScript without emitting |
-| `pnpm test` | Run unit tests |
-| `pnpm test:e2e` | Run E2E tests |
+| `pnpm test` | Run unit tests (some use the test database below) |
+| `pnpm test:e2e` | Run the HTTP end-to-end tests in `test/` |
+| `pnpm eval:collab` | Run the real-time collaboration evaluation against a running backend |
 | `pnpm test:cov` | Run tests with coverage |
 | `pnpm lint` | Lint with Biome |
 | `pnpm format` | Format with Biome |
 | `pnpm check` | Run Biome checks |
 | `pnpm run ci` | Run the complete local quality gate |
+
+Tests need a PostgreSQL database `datn261_test` owned by a superuser `test` (password `test`) on
+`localhost:5432`; see [CONTRIBUTING.md](CONTRIBUTING.md). CI runs Biome, Prisma validation, the
+migration check, typecheck, unit and HTTP end-to-end tests, the build, and a start-up smoke test on a
+freshly seeded database.
 
 ## Contribution Workflow
 

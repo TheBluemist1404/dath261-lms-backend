@@ -262,6 +262,48 @@ describe('QuizService', () => {
       expect(call.data.quizQuestions.create).toHaveLength(1);
     });
 
+    it('creates the quiz at the end of the given module', async () => {
+      mockPrisma.courseBlock.findFirst.mockResolvedValue({ type: BlockType.MODULE });
+      mockPrisma.courseBlock.aggregate.mockResolvedValue({ _max: { position: 1 } });
+
+      await service.createQuiz('course-1', 'lecturer-1', buildDto({ parentModuleId: 'module-1' }));
+
+      expect(mockPrisma.courseBlock.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'module-1', courseId: 'course-1' } }),
+      );
+      expect(mockPrisma.courseBlock.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { courseId: 'course-1', parentModuleId: 'module-1' } }),
+      );
+      const call = mockPrisma.courseBlock.create.mock.calls[0][0];
+      expect(call.data.parentModuleId).toBe('module-1');
+      expect(call.data.position).toBe(2);
+    });
+
+    it('creates a top-level quiz when no module is given', async () => {
+      await service.createQuiz('course-1', 'lecturer-1', buildDto());
+
+      expect(mockPrisma.courseBlock.findFirst).not.toHaveBeenCalled();
+      expect(mockPrisma.courseBlock.create.mock.calls[0][0].data.parentModuleId).toBeNull();
+    });
+
+    it('rejects a parent module from another course', async () => {
+      mockPrisma.courseBlock.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.createQuiz('course-1', 'lecturer-1', buildDto({ parentModuleId: 'other' })),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.courseBlock.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a parent that is not a MODULE', async () => {
+      mockPrisma.courseBlock.findFirst.mockResolvedValue({ type: BlockType.TEXT });
+
+      await expect(
+        service.createQuiz('course-1', 'lecturer-1', buildDto({ parentModuleId: 'text-1' })),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mockPrisma.courseBlock.create).not.toHaveBeenCalled();
+    });
+
     it('rejects an empty questions array', async () => {
       await expect(
         service.createQuiz('course-1', 'lecturer-1', buildDto({ questions: [] })),

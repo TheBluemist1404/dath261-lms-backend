@@ -3,6 +3,7 @@ import {
   Controller,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Req,
   Res,
@@ -11,6 +12,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
   ApiCreatedResponse,
@@ -24,11 +26,14 @@ import {
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
+import { CurrentUser } from './decorators/current-user.decorator.js';
 import { Public } from './decorators/public.decorator.js';
+import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { AuthTokenResponseDto } from './dto/responses/auth-token-response.dto.js';
 import { RegisterResponseDto } from './dto/responses/register-response.dto.js';
+import type { AuthenticatedUser } from './types/authenticated-user.type.js';
 import type { IssuedAuthTokens } from './types/issued-auth-tokens.type.js';
 
 @ApiTags('Authentication')
@@ -199,5 +204,32 @@ export class AuthController {
     if (typeof refreshToken === 'string' && refreshToken.length > 0) {
       await this.authService.logout(refreshToken);
     }
+  }
+
+  @Patch('password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Change password',
+    description:
+      "Changes the signed-in user's password after checking the current one. Every other session is signed out; the session behind this request's refresh cookie stays signed in. Lives under /auth so the browser sends that cookie.",
+  })
+  @ApiNoContentResponse({ description: 'Password changed.' })
+  @ApiBadRequestResponse({
+    description:
+      'Invalid request body, the current password is wrong, or the new password equals the current one.',
+  })
+  @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.' })
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    const refreshToken: unknown = req.cookies?.refresh_token;
+    await this.authService.changePassword(
+      user.userId,
+      dto,
+      typeof refreshToken === 'string' && refreshToken.length > 0 ? refreshToken : undefined,
+    );
   }
 }

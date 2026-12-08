@@ -137,6 +137,42 @@ describe('UserService', () => {
     });
   });
 
+  describe('updateProfile', () => {
+    const id = 'user-123';
+
+    it('updates only the fields that are given', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({ id });
+      mockPrisma.user.update.mockResolvedValue({ ...mockUser, lastName: 'Tran' });
+
+      const result = await service.updateProfile(id, { lastName: 'Tran' });
+
+      expect(result.lastName).toBe('Tran');
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id },
+        data: { lastName: 'Tran' },
+        omit: { passwordHash: true },
+      });
+    });
+
+    it('returns the profile unchanged when no field is given', async () => {
+      mockPrisma.user.findUnique.mockResolvedValueOnce({ id }).mockResolvedValueOnce(mockUser);
+
+      const result = await service.updateProfile(id, {});
+
+      expect(result).toEqual(mockUser);
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException for an unknown user', async () => {
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(service.updateProfile(id, { firstName: 'A' })).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getUserByEmail', () => {
     const email = 'service-test@example.com';
 

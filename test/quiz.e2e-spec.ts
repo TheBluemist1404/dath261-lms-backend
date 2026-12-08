@@ -233,6 +233,67 @@ describe('Quiz (e2e)', () => {
       expect(persisted.quizQuestions).toHaveLength(3);
     });
 
+    it('should create a quiz inside a module, after its existing children', async () => {
+      const module = await testApp.prisma.courseBlock.create({
+        data: { courseId, type: BlockType.MODULE, title: 'Week 1', position: 0 },
+      });
+      await testApp.prisma.courseBlock.create({
+        data: {
+          courseId,
+          type: BlockType.TEXT,
+          title: 'Lesson',
+          position: 0,
+          parentModuleId: module.id,
+        },
+      });
+
+      const quiz = await createQuizViaApi([trueFalseQuestion()], { parentModuleId: module.id });
+
+      const block = await testApp.prisma.courseBlock.findUniqueOrThrow({ where: { id: quiz.id } });
+      expect(block.parentModuleId).toBe(module.id);
+      expect(block.position).toBe(1);
+
+      const outline = await testApp
+        .http()
+        .get(`/api/courses/${courseId}/blocks`)
+        .set(lecturer.auth)
+        .expect(200);
+      const ids = (outline.body as Array<{ id: string; parentModuleId: string | null }>)
+        .filter((item) => item.parentModuleId === module.id)
+        .map((item) => item.id);
+      expect(ids).toContain(quiz.id);
+    });
+
+    it('should reject a parent block that is not a MODULE with 400', async () => {
+      const text = await testApp.prisma.courseBlock.create({
+        data: { courseId, type: BlockType.TEXT, title: 'Lesson', position: 0 },
+      });
+
+      await testApp
+        .http()
+        .post(basePath())
+        .set(lecturer.auth)
+        .send({ title: 'Nested', parentModuleId: text.id, questions: [trueFalseQuestion()] })
+        .expect(400);
+    });
+
+    it('should reject a module from another course with 400', async () => {
+      const otherCourse = await testApp.prisma.course.create({
+        data: { title: 'Other', lecturerId: lecturer.id, status: CourseStatus.DRAFT },
+      });
+      const otherModule = await testApp.prisma.courseBlock.create({
+        data: { courseId: otherCourse.id, type: BlockType.MODULE, title: 'M', position: 0 },
+      });
+
+      await testApp
+        .http()
+        .post(basePath())
+        .set(lecturer.auth)
+        .send({ title: 'Nested', parentModuleId: otherModule.id, questions: [trueFalseQuestion()] })
+        .expect(400);
+      expect(await testApp.prisma.courseBlock.count({ where: { type: BlockType.QUIZ } })).toBe(0);
+    });
+
     it('should reject an empty questions array with 400', async () => {
       await testApp
         .http()

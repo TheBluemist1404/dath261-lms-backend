@@ -67,6 +67,31 @@ export class UserService {
     return user;
   }
 
+  /** Updates the user's own display name. Fields left undefined keep their value. */
+  async updateProfile(
+    id: string,
+    data: { firstName?: string; lastName?: string },
+  ): Promise<PublicUser> {
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true } });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (data.firstName === undefined && data.lastName === undefined) {
+      return this.getUserById(id);
+    }
+
+    return this.prisma.user.update({
+      where: { id },
+      data: {
+        ...(data.firstName !== undefined && { firstName: data.firstName }),
+        ...(data.lastName !== undefined && { lastName: data.lastName }),
+      },
+      omit: excludePublicUserFields,
+    });
+  }
+
   async getUserByEmail(email: string): Promise<PublicUser> {
     const user = await this.prisma.user.findUnique({
       where: { email },
