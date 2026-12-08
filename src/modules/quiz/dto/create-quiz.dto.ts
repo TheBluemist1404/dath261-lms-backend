@@ -70,6 +70,17 @@ export class CreateQuizDto {
   @IsBoolean()
   allowLate?: boolean;
 
+  @ApiPropertyOptional({
+    description:
+      'MODULE block of the same course to create the quiz in. Omit (or null) for a top-level quiz.',
+    example: 'clx0module000000000000000',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  parentModuleId?: string | null;
+
   @ApiProperty({
     description: 'Questions to include in the quiz. Must contain at least one question.',
     type: [QuizQuestionInputDto],

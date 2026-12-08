@@ -87,9 +87,13 @@ export class QuizService {
     const availableFrom = dto.availableFrom ? new Date(dto.availableFrom) : null;
     const deadline = dto.deadline ? new Date(dto.deadline) : null;
     this.assertValidWindow(availableFrom, deadline);
+    const parentModuleId = dto.parentModuleId ?? null;
+    if (parentModuleId) {
+      await this.assertParentModule(courseId, parentModuleId);
+    }
 
     const created = await this.prisma.$transaction(async (tx) => {
-      const position = await this.nextBlockPosition(tx, courseId, null);
+      const position = await this.nextBlockPosition(tx, courseId, parentModuleId);
 
       const block = await tx.courseBlock.create({
         data: {
@@ -97,7 +101,7 @@ export class QuizService {
           type: BlockType.QUIZ,
           title: dto.title,
           position,
-          parentModuleId: null,
+          parentModuleId,
           quizConfig: {
             create: {
               maxAttempts: dto.maxAttempts ?? 1,
@@ -578,6 +582,20 @@ export class QuizService {
     }
 
     return block;
+  }
+
+  /** Same rule as course blocks: the parent must be a MODULE of this course. */
+  private async assertParentModule(courseId: string, parentModuleId: string): Promise<void> {
+    const parent = await this.prisma.courseBlock.findFirst({
+      where: { id: parentModuleId, courseId },
+      select: { type: true },
+    });
+    if (!parent) {
+      throw new BadRequestException('Parent module must belong to the same course');
+    }
+    if (parent.type !== BlockType.MODULE) {
+      throw new BadRequestException('Parent block must be a MODULE');
+    }
   }
 
   private async nextBlockPosition(
