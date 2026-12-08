@@ -1,12 +1,14 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
+import { ThrottlerModule } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AuthController } from '../auth.controller.js';
+import { AuthController, FORGOT_PASSWORD_MESSAGE } from '../auth.controller.js';
 import { AuthService } from '../auth.service.js';
 import { type RegisterDto, RegisterRole } from '../dto/register.dto.js';
+import { PasswordResetService } from '../password-reset.service.js';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -23,6 +25,11 @@ describe('AuthController', () => {
     get: vi.fn(),
   };
 
+  const mockPasswordResetService = {
+    requestReset: vi.fn(),
+    resetPassword: vi.fn(),
+  };
+
   const mockResponse = () => ({
     cookie: vi.fn(),
     clearCookie: vi.fn(),
@@ -33,9 +40,11 @@ describe('AuthController', () => {
     mockConfigService.get.mockReturnValue('test');
 
     moduleRef = await Test.createTestingModule({
+      imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 10 }])],
       controllers: [AuthController],
       providers: [
         { provide: AuthService, useValue: mockAuthService },
+        { provide: PasswordResetService, useValue: mockPasswordResetService },
         { provide: ConfigService, useValue: mockConfigService },
       ],
     }).compile();
@@ -173,5 +182,21 @@ describe('AuthController', () => {
         path: '/api/auth',
       }),
     );
+  });
+
+  it('answers forgot-password with the same message and delegates the email', async () => {
+    mockPasswordResetService.requestReset.mockResolvedValue(undefined);
+
+    await expect(controller.forgotPassword({ email: 'a@example.com' })).resolves.toEqual({
+      message: FORGOT_PASSWORD_MESSAGE,
+    });
+    expect(mockPasswordResetService.requestReset).toHaveBeenCalledWith('a@example.com');
+  });
+
+  it('delegates reset-password to PasswordResetService', async () => {
+    mockPasswordResetService.resetPassword.mockResolvedValue(undefined);
+
+    await controller.resetPassword({ token: 'tok', password: 'new-password' });
+    expect(mockPasswordResetService.resetPassword).toHaveBeenCalledWith('tok', 'new-password');
   });
 });
