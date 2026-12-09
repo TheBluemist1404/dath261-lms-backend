@@ -38,4 +38,21 @@ describe('validateEnvironment mail settings', () => {
       }).MAIL_TRANSPORT,
     ).toBe('brevo');
   });
+
+  it('requires the Maileroo key and sender for MAIL_TRANSPORT=maileroo', () => {
+    expect(() => validateEnvironment({ ...base, MAIL_TRANSPORT: 'maileroo' })).toThrow(
+      /MAILEROO_API_KEY is required when MAIL_TRANSPORT=maileroo/,
+    );
+    expect(() =>
+      validateEnvironment({ ...base, MAIL_TRANSPORT: 'maileroo', MAILEROO_API_KEY: 'k' }),
+    ).toThrow(/MAIL_FROM_EMAIL/);
+    expect(
+      validateEnvironment({
+        ...base,
+        MAIL_TRANSPORT: 'maileroo',
+        MAILEROO_API_KEY: 'k',
+        MAIL_FROM_EMAIL: 'no-reply@mail.nodus.test',
+      }).MAIL_TRANSPORT,
+    ).toBe('maileroo');
+  });
 });
