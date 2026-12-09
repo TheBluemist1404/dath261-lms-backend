@@ -2,7 +2,7 @@ const NODE_ENV_VALUES = ['development', 'test', 'production'] as const;
 
 type NodeEnvironment = (typeof NODE_ENV_VALUES)[number];
 
-const MAIL_TRANSPORT_VALUES = ['log', 'brevo'] as const;
+const MAIL_TRANSPORT_VALUES = ['log', 'brevo', 'maileroo'] as const;
 
 type MailTransport = (typeof MAIL_TRANSPORT_VALUES)[number];
 
@@ -62,11 +62,15 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     throw new Error(`MAIL_TRANSPORT must be one of: ${MAIL_TRANSPORT_VALUES.join(', ')}.`);
   }
 
-  if (mailTransport === 'brevo') {
-    for (const key of ['BREVO_API_KEY', 'MAIL_FROM_EMAIL'] as const) {
-      if (!String(config[key] ?? '').trim()) {
-        throw new Error(`${key} is required when MAIL_TRANSPORT=brevo.`);
-      }
+  const requiredMailKeys: Record<MailTransport, readonly string[]> = {
+    log: [],
+    brevo: ['BREVO_API_KEY', 'MAIL_FROM_EMAIL'],
+    maileroo: ['MAILEROO_API_KEY', 'MAIL_FROM_EMAIL'],
+  };
+
+  for (const key of requiredMailKeys[mailTransport as MailTransport]) {
+    if (!String(config[key] ?? '').trim()) {
+      throw new Error(`${key} is required when MAIL_TRANSPORT=${mailTransport}.`);
     }
   }
 

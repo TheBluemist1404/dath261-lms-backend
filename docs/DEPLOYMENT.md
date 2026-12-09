@@ -26,9 +26,10 @@ checks `/health` and an admin login, so a broken start command fails the pull re
 | `CORS_ORIGIN` | set it in production | `https://<frontend>.vercel.app` | Comma-separated list. Defaults to `http://localhost:3000`. |
 | `SWAGGER_ENABLED` | no | `true` | Serves `/docs`. Defaults to `false` when `NODE_ENV=production`. |
 | `APP_URL` | set it in production | `https://<frontend>.vercel.app` | Frontend origin used in email links. Defaults to the first `CORS_ORIGIN`. |
-| `MAIL_TRANSPORT` | no | `brevo` | `log` (default) writes emails to the server log instead of sending them; `brevo` sends through Brevo. |
+| `MAIL_TRANSPORT` | no | `maileroo` | `log` (default) writes emails to the server log instead of sending them; `maileroo` or `brevo` sends them. |
+| `MAILEROO_API_KEY` | with `maileroo` | a sending key | Maileroo → Domains → your domain → Sending Keys. |
 | `BREVO_API_KEY` | with `brevo` | `xkeysib-…` | Brevo → SMTP & API → API keys. |
-| `MAIL_FROM_EMAIL` | with `brevo` | `you@gmail.com` | Must be a sender verified in Brevo (Senders, domains & dedicated IPs → Senders). |
+| `MAIL_FROM_EMAIL` | with `maileroo` or `brevo` | `no-reply@mail.example.com` | Maileroo: any address on the domain verified in Maileroo. Brevo: a sender verified in Brevo (Senders, domains & dedicated IPs → Senders). |
 | `MAIL_FROM_NAME` | no | `Nodus` | Sender display name. Defaults to `Nodus`. |
 | `NODE_VERSION` | Render only | `24` | Matches `.nvmrc`. |
 | `SHADOW_DATABASE_URL` | no | `postgresql://…/shadow` | Only for `pnpm db:check-migrations`. Never point it at real data. |
@@ -39,9 +40,29 @@ checks `/health` and an admin login, so a broken start command fails the pull re
 expires after 30 minutes. With the default `MAIL_TRANSPORT=log`, nothing is sent: outside production the
 whole email, link included, is printed to the server log, which is enough for local development and
 tests. In production the log only records that an email was not delivered, so password recovery needs
-`MAIL_TRANSPORT=brevo` there. Brevo is used over HTTPS because Render's free web services block outbound
-SMTP ports. Its free plan sends 300 emails a day, and a single verified sender address is enough; no
-domain is needed.
+`MAIL_TRANSPORT=maileroo` (or `brevo`) there. Both are used over their HTTPS APIs because Render's free web
+services block outbound SMTP ports.
+
+**Maileroo (production choice).** Sends from your own domain, so mail is far less likely to land in spam.
+Setup:
+
+1. Sign up at maileroo.com, then Domains → Add domain. Use a subdomain such as `mail.example.com`, so the
+   records don't touch the root domain's own mail.
+2. Add the DNS records Maileroo shows at your DNS provider: the SPF TXT record
+   (`v=spf1 include:_spf.maileroo.com -all`) and the DKIM TXT record `maileroo._domainkey`, plus any others it
+   lists (DMARC is optional but helps). Wait until Maileroo marks the domain verified.
+3. In that domain's Sending Keys, create a key and leave any IP restriction off (Render's outbound IPs
+   change; a restricted key gets HTTP 403).
+4. On Render set `MAIL_TRANSPORT=maileroo`, `MAILEROO_API_KEY=<sending key>`,
+   `MAIL_FROM_EMAIL=no-reply@mail.example.com`, optionally `MAIL_FROM_NAME`, and `APP_URL` to the frontend
+   origin. Render redeploys on save.
+
+Click tracking is turned off for these emails so the reset link is not rewritten. If sending fails, the
+backend logs `Maileroo rejected the email (<status>): <message>`; the forgot-password endpoint still answers
+202 either way, so check the Render logs.
+
+**Brevo (alternative).** Its free plan sends 300 emails a day, and a single verified sender address is
+enough; no domain is needed. Set `MAIL_TRANSPORT=brevo`, `BREVO_API_KEY` and `MAIL_FROM_EMAIL`.
 
 Keep real values in Render's environment settings and in your own `.env`, never in the repository.
 
@@ -127,4 +148,4 @@ that one command. Never use it on production.
    (`wss://<backend>/api/collab`) is right.
 5. Sign out and back in; the session refresh works (the refresh cookie lives on `/api/auth`).
 6. On the login page, use "Forgot password?" with an account whose inbox you can read. The email arrives
-   and its link sets a new password (needs `MAIL_TRANSPORT=brevo`).
+   and its link sets a new password (needs `MAIL_TRANSPORT=maileroo` or `brevo`).
