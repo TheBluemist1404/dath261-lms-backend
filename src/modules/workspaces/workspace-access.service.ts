@@ -42,6 +42,17 @@ export class WorkspaceAccessService {
     }
   }
 
+  /**
+   * Members only read and edit content. Administrative actions (archiving,
+   * restoring or deleting pages, managing members) need an Owner or Co-owner.
+   */
+  assertManager(access: WorkspaceAccess, action: string): void {
+    const role = access.membership.role;
+    if (role !== WorkspaceMemberRole.OWNER && role !== WorkspaceMemberRole.CO_OWNER) {
+      throw new ForbiddenException(`Only an Owner or Co-owner can ${action}`);
+    }
+  }
+
   assertOwner(access: WorkspaceAccess, action: string): void {
     if (access.membership.role !== WorkspaceMemberRole.OWNER) {
       throw new ForbiddenException(`Only an Owner can ${action} this workspace`);

@@ -103,6 +103,7 @@ export class PagesController {
   })
   @ApiOkResponse({ type: PageResponseDto })
   @ApiConflictResponse({ description: 'Already archived, or the workspace is archived.' })
+  @ApiForbiddenResponse({ description: 'Members cannot do this; Owner or Co-owner only.' })
   archive(@CurrentUser() user: AuthenticatedUser, @Param('pageId') pageId: string) {
     return this.pages.archive(user.userId, pageId);
   }
@@ -116,6 +117,7 @@ export class PagesController {
   })
   @ApiOkResponse({ type: PageResponseDto })
   @ApiConflictResponse({ description: 'Not archived, or the workspace is archived.' })
+  @ApiForbiddenResponse({ description: 'Members cannot do this; Owner or Co-owner only.' })
   restore(@CurrentUser() user: AuthenticatedUser, @Param('pageId') pageId: string) {
     return this.pages.restore(user.userId, pageId);
   }
@@ -124,6 +126,7 @@ export class PagesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete a page and its subpages' })
   @ApiNoContentResponse({ description: 'Deleted.' })
+  @ApiForbiddenResponse({ description: 'Members cannot do this; Owner or Co-owner only.' })
   @ApiConflictResponse({ description: 'The workspace is archived.' })
   remove(@CurrentUser() user: AuthenticatedUser, @Param('pageId') pageId: string) {
     return this.pages.remove(user.userId, pageId);
