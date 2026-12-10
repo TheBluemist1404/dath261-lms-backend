@@ -45,6 +45,10 @@ describe('UserService - integration', () => {
         },
       },
     });
+    // Personal workspaces reference their creator, so they go first.
+    await prisma.workspace.deleteMany({
+      where: { createdBy: { email: { startsWith: 'service-integration-' } } },
+    });
     await prisma.user.deleteMany({
       where: {
         email: {
@@ -78,6 +82,14 @@ describe('UserService - integration', () => {
     expect(user.lastName).toBe('Nguyen');
 
     expect(user).not.toHaveProperty('passwordHash');
+
+    const membership = await prisma.workspaceMembership.findFirstOrThrow({
+      where: { userId: user.id },
+      include: { workspace: true },
+    });
+    expect(user.defaultWorkspaceId).toBe(membership.workspaceId);
+    expect(membership.role).toBe('OWNER');
+    expect(membership.workspace).toMatchObject({ type: 'PERSONAL', createdById: user.id });
   });
 
   it('should find a user by id', async () => {

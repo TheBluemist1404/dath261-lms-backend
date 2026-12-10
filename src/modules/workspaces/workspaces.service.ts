@@ -1,19 +1,20 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Workspace, WorkspaceMembership } from '../../generated/prisma/client.js';
-import { WorkspaceMemberRole, WorkspaceType } from '../../generated/prisma/enums.js';
+import { UserRole, WorkspaceMemberRole, WorkspaceType } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { CollaborationService } from '../collaboration/collaboration.service.js';
 import type { WorkspaceResponseDto } from './dto/responses/workspace-response.dto.js';
+import { createPersonalWorkspace } from './personal-workspace.js';
 import { type WorkspaceAccess, WorkspaceAccessService } from './workspace-access.service.js';
-
-export const PERSONAL_WORKSPACE_NAME = 'My personal workspace';
 
 const withCounts = { _count: { select: { pages: true, memberships: true } } } as const;
 
 type WorkspaceWithCounts = Workspace & { _count: { pages: number; memberships: number } };
 
 @Injectable()
-export class WorkspacesService {
+export class WorkspacesService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(WorkspacesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: WorkspaceAccessService,
@@ -91,30 +92,54 @@ export class WorkspacesService {
   }
 
   /**
-   * Creates the caller's personal workspace on first use and records it as
-   * their default. The user row is locked so concurrent first requests cannot
+   * Gives every Student and Lecturer who has no personal workspace yet (accounts
+   * created before signup started making one) their own. Safe to run on every
+   * boot: users who already have one are skipped.
+   */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const created = await this.backfillPersonalWorkspaces();
+      if (created > 0) {
+        this.logger.log(`Created ${created} missing personal workspace(s)`);
+      }
+    } catch (error) {
+      // GET /workspaces still creates it lazily, so a failed backfill must not stop the app.
+      this.logger.error('Personal workspace backfill failed', error as Error);
+    }
+  }
+
+  async backfillPersonalWorkspaces(): Promise<number> {
+    const users = await this.prisma.user.findMany({
+      where: { defaultWorkspaceId: null, role: { in: [UserRole.STUDENT, UserRole.LECTURER] } },
+      select: { id: true },
+    });
+
+    let created = 0;
+    for (const { id } of users) {
+      if (await this.ensurePersonalWorkspace(id)) {
+        created += 1;
+      }
+    }
+    return created;
+  }
+
+  /**
+   * Creates the caller's personal workspace if they still have none (signup
+   * normally creates it) and records it as their default. The user row is locked so concurrent first requests cannot
    * create two.
    */
-  async ensurePersonalWorkspace(userId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  async ensurePersonalWorkspace(userId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
       const [user] = await tx.$queryRaw<{ default_workspace_id: string | null }[]>`
         SELECT default_workspace_id FROM users WHERE id = ${userId} FOR UPDATE
       `;
 
       if (!user || user.default_workspace_id) {
-        return;
+        return false;
       }
 
-      const workspace = await tx.workspace.create({
-        data: {
-          name: PERSONAL_WORKSPACE_NAME,
-          type: WorkspaceType.PERSONAL,
-          createdById: userId,
-          memberships: { create: { userId, role: WorkspaceMemberRole.OWNER } },
-        },
-      });
-
-      await tx.user.update({ where: { id: userId }, data: { defaultWorkspaceId: workspace.id } });
+      await createPersonalWorkspace(tx, userId);
+      return true;
     });
   }
 

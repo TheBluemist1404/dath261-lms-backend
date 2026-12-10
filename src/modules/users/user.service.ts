@@ -1,9 +1,10 @@
 //user.service.ts
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { AccountStatus, Prisma } from '../../generated/prisma/client.js';
-import { AuditAction, AuditEntityType } from '../../generated/prisma/enums.js';
+import { AuditAction, AuditEntityType, UserRole } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../infrastructure/database/prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import { createPersonalWorkspace } from '../workspaces/personal-workspace.js';
 import type { CreateUserData } from './types/create-user.type.js';
 
 const excludePublicUserFields = {
@@ -42,15 +43,26 @@ export class UserService {
       throw new ConflictException('Email already exists');
     }
 
-    return this.prisma.user.create({
-      data: {
-        email: data.email,
-        passwordHash: data.passwordHash,
-        role: data.role,
-        firstName: data.firstName,
-        lastName: data.lastName,
-      },
-      omit: excludePublicUserFields,
+    // Students and Lecturers get their personal workspace with the account.
+    // Administrators have no workspace workflow.
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: data.email,
+          passwordHash: data.passwordHash,
+          role: data.role,
+          firstName: data.firstName,
+          lastName: data.lastName,
+        },
+        omit: excludePublicUserFields,
+      });
+
+      if (user.role === UserRole.ADMIN) {
+        return user;
+      }
+
+      await createPersonalWorkspace(tx, user.id);
+      return tx.user.findUniqueOrThrow({ where: { id: user.id }, omit: excludePublicUserFields });
     });
   }
 
