@@ -1,3 +1,4 @@
+import { WorkspacesService } from '../src/modules/workspaces/workspaces.service.js';
 import { createTestApp, resetDatabase, type TestApp } from './support/test-app.js';
 import { createAdmin, registerUser, type TestUser } from './support/users.js';
 import { addMembership, archiveWorkspace, createWorkspace } from './support/workspaces.js';
@@ -57,8 +58,54 @@ describe('Workspaces API (e2e)', () => {
     });
   });
 
+  describe('personal workspace', () => {
+    it('is created at signup, owned by the new user and recorded as their default', async () => {
+      for (const user of [owner, coOwner]) {
+        const record = await testApp.prisma.user.findUniqueOrThrow({
+          where: { id: user.id },
+          include: { defaultWorkspace: { include: { memberships: true } } },
+        });
+        expect(record.defaultWorkspace).toMatchObject({
+          name: 'My personal workspace',
+          type: 'PERSONAL',
+          createdById: user.id,
+          archivedAt: null,
+        });
+        expect(record.defaultWorkspace?.memberships).toEqual([
+          expect.objectContaining({ userId: user.id, role: 'OWNER' }),
+        ]);
+      }
+    });
+
+    it('is backfilled for Students and Lecturers who have none, and never for admins', async () => {
+      // An account from before signup created the workspace.
+      const legacy = await testApp.prisma.user.create({
+        data: {
+          email: `legacy-${Date.now()}@example.com`,
+          passwordHash: 'x',
+          role: 'LECTURER',
+          firstName: 'Legacy',
+          lastName: 'User',
+        },
+      });
+      const admin = await createAdmin(testApp);
+      const service = testApp.app.get(WorkspacesService);
+
+      expect(await service.backfillPersonalWorkspaces()).toBe(1);
+      expect(await service.backfillPersonalWorkspaces()).toBe(0);
+
+      const record = await testApp.prisma.user.findUniqueOrThrow({
+        where: { id: legacy.id },
+        include: { defaultWorkspace: true },
+      });
+      expect(record.defaultWorkspace).toMatchObject({ type: 'PERSONAL', createdById: legacy.id });
+      expect(await testApp.prisma.workspace.count({ where: { createdById: admin.id } })).toBe(0);
+      expect(await testApp.prisma.workspace.count({ where: { type: 'PERSONAL' } })).toBe(5);
+    });
+  });
+
   describe('GET /workspaces', () => {
-    it('creates the personal workspace on first use and records it as the default', async () => {
+    it('lists the personal workspace recorded as the default', async () => {
       const response = await http().get('/api/workspaces').set(owner.auth).expect(200);
 
       expect(response.body).toHaveLength(1);

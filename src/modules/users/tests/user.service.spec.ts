@@ -22,8 +22,12 @@ describe('UserService', () => {
   const mockPrisma = {
     user: {
       findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+    },
+    workspace: {
+      create: vi.fn(),
     },
     $transaction: vi.fn(),
   };
@@ -72,13 +76,28 @@ describe('UserService', () => {
   };
 
   describe('createUser', () => {
-    it('should create a user when email is unique', async () => {
+    it('should create a user with their personal workspace when email is unique', async () => {
+      const withDefault = { ...mockUser, defaultWorkspaceId: 'ws-personal' };
       mockPrisma.user.findUnique.mockResolvedValue(null);
       mockPrisma.user.create.mockResolvedValue(mockUser);
+      mockPrisma.workspace.create.mockResolvedValue({ id: 'ws-personal' });
+      mockPrisma.user.findUniqueOrThrow.mockResolvedValue(withDefault);
 
       const result = await service.createUser(mockData);
 
-      expect(result).toEqual(mockUser);
+      expect(result).toEqual(withDefault);
+      expect(mockPrisma.workspace.create).toHaveBeenCalledWith({
+        data: {
+          name: 'My personal workspace',
+          type: 'PERSONAL',
+          createdById: mockUser.id,
+          memberships: { create: { userId: mockUser.id, role: 'OWNER' } },
+        },
+      });
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: mockUser.id },
+        data: { defaultWorkspaceId: 'ws-personal' },
+      });
 
       expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
         where: {
@@ -101,6 +120,18 @@ describe('UserService', () => {
           passwordHash: true,
         },
       });
+    });
+
+    it('should not give an administrator a personal workspace', async () => {
+      const admin = { ...mockUser, role: UserRole.ADMIN };
+      mockPrisma.user.findUnique.mockResolvedValue(null);
+      mockPrisma.user.create.mockResolvedValue(admin);
+
+      const result = await service.createUser({ ...mockData, role: UserRole.ADMIN });
+
+      expect(result).toEqual(admin);
+      expect(mockPrisma.workspace.create).not.toHaveBeenCalled();
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictException if email already exists', async () => {
