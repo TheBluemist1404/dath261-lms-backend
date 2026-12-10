@@ -124,7 +124,9 @@ export class PagesService {
 
   /** Deletes the page; its subpages, references and messages cascade with it. */
   async remove(userId: string, pageId: string): Promise<void> {
-    const { workspace } = await this.resolve(userId, pageId);
+    const access = await this.resolve(userId, pageId);
+    const { workspace } = access;
+    this.access.assertManager(access, 'delete pages');
     this.access.assertWritable(workspace);
 
     await this.prisma.page.delete({ where: { id: pageId } });
@@ -136,7 +138,9 @@ export class PagesService {
    * leave the page tree, search and live editing, and keep their content.
    */
   async archive(userId: string, pageId: string): Promise<PageResponseDto> {
-    const { page, workspace } = await this.resolve(userId, pageId);
+    const access = await this.resolve(userId, pageId);
+    const { page, workspace } = access;
+    this.access.assertManager(access, 'archive pages');
     this.access.assertWritable(workspace);
     if (page.archivedAt) {
       throw new ConflictException('The page is already archived');
@@ -157,7 +161,9 @@ export class PagesService {
    * under its parent while that parent is active, otherwise to the root.
    */
   async restore(userId: string, pageId: string): Promise<PageResponseDto> {
-    const { page, workspace } = await this.resolve(userId, pageId);
+    const access = await this.resolve(userId, pageId);
+    const { page, workspace } = access;
+    this.access.assertManager(access, 'restore pages');
     this.access.assertWritable(workspace);
     const archivedAt = page.archivedAt;
     if (!archivedAt) {

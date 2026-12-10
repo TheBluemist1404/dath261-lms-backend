@@ -18,6 +18,7 @@ const lexicalState = {
 describe('Pages API (e2e)', () => {
   let testApp: TestApp;
   let owner: TestUser;
+  let coOwner: TestUser;
   let member: TestUser;
   let outsider: TestUser;
   let workspaceId: string;
@@ -29,9 +30,11 @@ describe('Pages API (e2e)', () => {
   beforeEach(async () => {
     await resetDatabase(testApp.prisma);
     owner = await registerUser(testApp);
+    coOwner = await registerUser(testApp);
     member = await registerUser(testApp);
     outsider = await registerUser(testApp);
     workspaceId = (await createWorkspace(testApp, owner)).id;
+    await addMembership(testApp, workspaceId, coOwner, 'CO_OWNER');
     await addMembership(testApp, workspaceId, member, 'MEMBER');
   });
 
@@ -386,12 +389,24 @@ describe('Pages API (e2e)', () => {
         data: { pageId: child.id, courseBlockId: course.blocks[0].id },
       });
 
-      await http().delete(`/api/pages/${root.id}`).set(member.auth).expect(204);
+      await http().delete(`/api/pages/${root.id}`).set(coOwner.auth).expect(204);
 
       const remaining = await testApp.prisma.page.findMany({ where: { workspaceId } });
       expect(remaining.map((page) => page.id)).toEqual([sibling.id]);
       expect(await testApp.prisma.resourceReference.count()).toBe(0);
       await http().get(`/api/pages/${root.id}`).set(owner.auth).expect(404);
+    });
+
+    it('lets only an Owner or Co-owner delete, never a Member', async () => {
+      const page = await insertPage(testApp, workspaceId, 'Page');
+      const other = await insertPage(testApp, workspaceId, 'Other');
+
+      const response = await http().delete(`/api/pages/${page.id}`).set(member.auth).expect(403);
+      expect(response.body.message).toBe('Only an Owner or Co-owner can delete pages');
+      expect(await testApp.prisma.page.count()).toBe(2);
+
+      await http().delete(`/api/pages/${page.id}`).set(owner.auth).expect(204);
+      await http().delete(`/api/pages/${other.id}`).set(coOwner.auth).expect(204);
     });
 
     it('rejects deletes in an archived workspace', async () => {
@@ -412,9 +427,9 @@ describe('Pages API (e2e)', () => {
   });
 
   describe('page archive', () => {
-    const archive = (pageId: string, user: TestUser = member) =>
+    const archive = (pageId: string, user: TestUser = coOwner) =>
       http().post(`/api/pages/${pageId}/archive`).set(user.auth);
-    const restore = (pageId: string, user: TestUser = member) =>
+    const restore = (pageId: string, user: TestUser = coOwner) =>
       http().post(`/api/pages/${pageId}/restore`).set(user.auth);
     const titles = async (archived: boolean) =>
       (
@@ -423,6 +438,21 @@ describe('Pages API (e2e)', () => {
           .set(member.auth)
           .expect(200)
       ).body.map((page: { title: string }) => page.title);
+
+    it('lets only an Owner or Co-owner archive or restore, never a Member', async () => {
+      const page = await insertPage(testApp, workspaceId, 'Page');
+
+      const denied = await archive(page.id, member).expect(403);
+      expect(denied.body.message).toBe('Only an Owner or Co-owner can archive pages');
+      expect(
+        (await testApp.prisma.page.findUniqueOrThrow({ where: { id: page.id } })).archivedAt,
+      ).toBeNull();
+
+      await archive(page.id, owner).expect(200);
+      const restoreDenied = await restore(page.id, member).expect(403);
+      expect(restoreDenied.body.message).toBe('Only an Owner or Co-owner can restore pages');
+      await restore(page.id, coOwner).expect(200);
+    });
 
     it('archives the page with its subtree and keeps everything for restoring', async () => {
       const root = await insertPage(testApp, workspaceId, 'Root');
